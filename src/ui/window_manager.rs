@@ -46,6 +46,9 @@ use crate::ui::quick_paste::{
 /// Shared foreground app name for cross-service coordination.
 pub type ForegroundAppName = Arc<Mutex<String>>;
 
+const TRAY_RETRY_INTERVAL: Duration = Duration::from_secs(2);
+const MAX_TRAY_RETRIES: u8 = 30;
+
 /// UI-thread-only, scoped suspension for native dialogs. Separate from the
 /// user's auto-hide preference; overlapping dialogs each retain their scope.
 #[derive(Default)]
@@ -637,6 +640,8 @@ pub struct WindowManager {
     main_foreground_since_show: bool,
     // --- System tray ---
     tray: Option<TrayManager>,
+    tray_retry_count: u8,
+    tray_next_retry: Option<Instant>,
 
     // --- Poll task ---
     _poll_task: Option<Task<()>>,
@@ -727,8 +732,14 @@ impl WindowManager {
         let transfer_service = GpuiTransferService::new(&settings);
         let config_sync_service = ConfigSyncService::new();
 
-        // --- Initialize tray ---
-        let tray = Some(TrayManager::new());
+        // --- Initialize tray (non-fatal: Windows logon may race Shell_TrayWnd) ---
+        let (tray, tray_next_retry) = match TrayManager::new() {
+            Ok(tray) => (Some(tray), None),
+            Err(err) => {
+                log::warn!("Failed to initialize system tray at startup (will retry): {err}");
+                (None, Some(Instant::now() + TRAY_RETRY_INTERVAL))
+            }
+        };
 
         let mut wm = Self {
             position_mode: PositionMode::from_str(&settings.window_position_mode),
@@ -766,6 +777,8 @@ impl WindowManager {
             sync_service,
             transfer_service,
             tray,
+            tray_retry_count: 0,
+            tray_next_retry,
             hwnd: 0,
             #[cfg(target_os = "windows")]
             last_system_dpi: 0,
@@ -2439,7 +2452,48 @@ impl WindowManager {
 
     // --- Tray event polling ---
 
+    fn retry_tray_init(&mut self, cx: &mut Context<Self>) {
+        let Some(next_at) = self.tray_next_retry else {
+            return;
+        };
+        if Instant::now() < next_at {
+            return;
+        }
+        self.tray_retry_count = self.tray_retry_count.saturating_add(1);
+        match TrayManager::new() {
+            Ok(mut tray) => {
+                if self.state.read(cx).update_available.is_some() {
+                    tray.set_update_available(true);
+                }
+                self.tray = Some(tray);
+                self.tray_next_retry = None;
+                log::info!(
+                    "System tray initialized on retry #{}",
+                    self.tray_retry_count
+                );
+            }
+            Err(err) => {
+                if self.tray_retry_count >= MAX_TRAY_RETRIES {
+                    self.tray_next_retry = None;
+                    log::error!(
+                        "Giving up system tray initialization after {} retries: {err}",
+                        self.tray_retry_count
+                    );
+                } else {
+                    self.tray_next_retry = Some(Instant::now() + TRAY_RETRY_INTERVAL);
+                    log::debug!(
+                        "System tray retry #{} failed: {err}",
+                        self.tray_retry_count
+                    );
+                }
+            }
+        }
+    }
+
     fn poll_tray(&mut self, cx: &mut Context<Self>) {
+        if self.tray.is_none() {
+            self.retry_tray_init(cx);
+        }
         let action = match self.tray.as_ref() {
             Some(t) => t.poll(),
             None => return,
