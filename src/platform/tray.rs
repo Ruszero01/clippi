@@ -39,8 +39,8 @@ pub struct TrayManager {
 }
 
 impl TrayManager {
-    pub fn new() -> Self {
-        let icon = create_icon();
+    pub fn new() -> Result<Self, String> {
+        let icon = create_icon()?;
 
         let menu = Menu::new();
 
@@ -75,16 +75,16 @@ impl TrayManager {
             &restart_item,
             &quit_item,
         ])
-        .unwrap();
+        .map_err(|e| format!("Failed to append tray menu items: {e}"))?;
 
         let tray = TrayIconBuilder::new()
             .with_icon(icon)
             .with_menu(Box::new(menu))
             .with_tooltip("Clippi")
             .build()
-            .unwrap();
+            .map_err(|e| format!("Failed to create tray icon: {e}"))?;
 
-        Self {
+        Ok(Self {
             tray,
             _version_item: version_item,
             _check_update_item: check_update_item,
@@ -95,7 +95,7 @@ impl TrayManager {
             settings_id,
             restart_id,
             quit_id,
-        }
+        })
     }
 
     /// Poll for tray events - call this from main thread
@@ -152,7 +152,7 @@ impl TrayManager {
     }
 }
 
-fn create_icon() -> Icon {
+fn create_icon() -> Result<Icon, String> {
     #[cfg(target_os = "windows")]
     let icon_bytes = include_bytes!("../../assets/LOGO_notext.ico");
     #[cfg(target_os = "macos")]
@@ -160,8 +160,20 @@ fn create_icon() -> Icon {
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let icon_bytes = include_bytes!("../../assets/LOGO_notext.png");
 
-    let img = image::load_from_memory(icon_bytes).expect("Failed to load logo icon");
+    let img = image::load_from_memory(icon_bytes)
+        .map_err(|e| format!("Failed to load logo icon: {e}"))?;
     let rgba = img.to_rgba8();
     let (width, height) = rgba.dimensions();
-    Icon::from_rgba(rgba.into_raw(), width, height).expect("Failed to create icon from RGBA")
+    Icon::from_rgba(rgba.into_raw(), width, height)
+        .map_err(|e| format!("Failed to create icon from RGBA: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::create_icon;
+
+    #[test]
+    fn embedded_tray_icon_decodes() {
+        assert!(create_icon().is_ok());
+    }
 }
