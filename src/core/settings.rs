@@ -2413,18 +2413,20 @@ mod tests {
         assert_eq!(decode_console_output(&[]), "");
     }
 
-    /// A stale task must never be the only registration on a filtered process,
-    /// and the elevated build must not fall back to the Run key silently.
+    /// Auto-start follows the persistent administrator setting, regardless of
+    /// whether an installer, updater, or CI runner launched this process elevated.
     #[test]
-    fn auto_start_method_is_a_user_session_registration_when_not_elevated() {
-        // The test harness runs filtered, so the Windows branch has to answer
-        // `UserSession` unless the exe itself carries the RUNASADMIN layer.
-        let method = auto_start_method();
-        assert!(matches!(
-            method,
-            AutoStartMethod::UserSession | AutoStartMethod::ElevatedTask
-        ));
-        assert!(!is_process_elevated() || method == AutoStartMethod::ElevatedTask);
+    fn auto_start_method_matches_persistent_admin_setting() {
+        #[cfg(target_os = "windows")]
+        let expected = if admin_paste_mode() {
+            AutoStartMethod::ElevatedTask
+        } else {
+            AutoStartMethod::UserSession
+        };
+        #[cfg(not(target_os = "windows"))]
+        let expected = AutoStartMethod::UserSession;
+
+        assert_eq!(auto_start_method(), expected);
     }
 }
 
