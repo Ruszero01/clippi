@@ -496,7 +496,7 @@ fn main() {
                                 .unwrap_or_else(|| platform::monitor::get_scale_factor(0, 0));
                             let phys_w = (initial_logical_w * scale).round() as i32;
                             let phys_h = (initial_logical_h * scale).round() as i32;
-                            cx.spawn(async move |_cx| {
+                            cx.spawn(async move |cx| {
                                 use windows_sys::Win32::UI::WindowsAndMessaging::{
                                     SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
                                 };

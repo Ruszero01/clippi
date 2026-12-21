@@ -149,9 +149,9 @@ unsafe extern "system" fn window_proc(
         // Preserve the input message so buttons and search still receive clicks.
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
         WM_POINTERACTIVATE => PA_NOACTIVATE as LRESULT,
-        // GPUI 0.2.2 restores disconnected-monitor windows with activating
-        // ShowWindow(SW_SHOWNORMAL). The WindowManager topology poll already
-        // handles migration with show_at, so that fallback must never run here.
+        // GPUI 0.2.2 restored disconnected-monitor windows with an activating
+        // ShowWindow(SW_SHOWNORMAL). GPUI 0.3.0 removes that call. Keep the
+        // interception and WindowManager migration until hotplug is tested.
         WM_DISPLAYCHANGE => 0,
         WM_NCDESTROY => {
             // SAFETY: remove only our subclass and forward final destruction.

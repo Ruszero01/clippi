@@ -100,12 +100,9 @@ pub fn family_is_registered(name: &str) -> bool {
 
 /// Drop the names gpui cannot resolve.
 ///
-/// gpui's Windows text system logs and then *unwraps* its own fallback when a
-/// family matches nothing, so a name that does not resolve is not a cosmetic
-/// problem — it ends the process. When DirectWrite cannot be opened at all the
-/// input is returned untouched: gpui reads the same collection for every glyph
-/// it draws, so a machine where this fails has bigger problems than the picker,
-/// and an empty list would silently cost the user their font choice.
+/// Unresolvable families could crash GPUI 0.2.2. Keep this filter with 0.3.0 so
+/// the picker only previews fonts DirectWrite can load. Return the original
+/// list when the collection itself cannot be opened.
 pub fn retain_registered(names: Vec<String>) -> Vec<String> {
     match SystemFamilies::open() {
         Some(families) => names.into_iter().filter(|n| families.resolves(n)).collect(),

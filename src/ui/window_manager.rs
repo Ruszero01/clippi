@@ -2751,16 +2751,14 @@ impl WindowManager {
     /// 200 ms poll loop — no second UI polling loop; a topology change
     /// detected in 7b is covered by the guard in the same tick.
     ///
-    /// G4: the hide calls run synchronously inside the poll update. This is
-    /// safe because gpui-0.2.2 handles every message they dispatch without
-    /// synchronously re-borrowing the app (source-verified in events.rs):
-    /// `WM_SHOWWINDOW(0)` returns `None` without a callback (L1180-1185),
-    /// `WM_ACTIVATE` is dispatched through the executor (L749-764), and
+    /// G4: the hide calls run synchronously inside the poll update. In GPUI
+    /// 0.3.0, `WM_SHOWWINDOW(0)` reports visibility through the foreground
+    /// executor without drawing, `WM_ACTIVATE` is likewise dispatched, and
     /// `WM_WINDOWPOSCHANGED`/`WM_WINDOWPOSCHANGING` have no GPUI handler
     /// (only Clippi's subclass touches them during title-bar drags). The
     /// `SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER` flags suppress
     /// the geometry messages that drive the documented DPI re-entrancy
-    /// trap. No re-entrancy evidence found ⇒ synchronous path kept; if a
+    /// trap. Retain this synchronous path during the upgrade; if a
     /// future change introduces re-entrancy, switch to `cx.spawn()` +
     /// yield and re-check "state bit still hidden + hwnd unchanged" before
     /// hiding (mirroring the migration-task re-check pattern).
