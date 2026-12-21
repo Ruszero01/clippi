@@ -596,18 +596,16 @@ pub(crate) fn probe_path_status(path_str: &str) -> PathStatus {
 /// relying on `FileType::is_symlink`, which is not guaranteed to cover every
 /// reparse type.
 fn is_link_like(metadata: &fs::Metadata) -> bool {
-    if metadata.file_type().is_symlink() {
-        return true;
-    }
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::fs::MetadataExt;
         use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        metadata.file_type().is_symlink()
+            || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
     }
     #[cfg(not(target_os = "windows"))]
     {
-        false
+        metadata.file_type().is_symlink()
     }
 }
 

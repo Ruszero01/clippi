@@ -2077,11 +2077,7 @@ impl Render for QuickPasteView {
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(theme.accent)
                                     })
-                                    .child(if self.ctrl_held {
-                                        format!("{} 高级功能", advanced_modifier_label())
-                                    } else {
-                                        format!("{} 高级功能", advanced_modifier_label())
-                                    }),
+                                    .child(format!("{} 高级功能", advanced_modifier_label())),
                             ),
                     )
                     // Search field. The popup never takes focus, so this renders

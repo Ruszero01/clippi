@@ -1431,7 +1431,7 @@ impl Render for RootView {
                             Some(cx.spawn(async move |weak_self: WeakEntity<RootView>, cx| {
                                 cx.background_executor().timer(dur).await;
                                 if let Some(this) = weak_self.upgrade() {
-                                    let _ = this.update(cx, |root, root_cx| {
+                                    this.update(cx, |root, root_cx| {
                                         // --- Start exit animation — same generation so the ---
                                         // --- transition smoothly reverses from its current value. ---
                                         root.toast_dismissing = true;
@@ -1443,7 +1443,7 @@ impl Render for RootView {
                                         .timer(TOAST_ANIM_DURATION + Duration::from_millis(60))
                                         .await;
                                     if let Some(this) = weak_self.upgrade() {
-                                        let _ = this.update(cx, |root, root_cx| {
+                                        this.update(cx, |root, root_cx| {
                                             root.state.update(root_cx, |s, _cx| s.clear_toast());
                                             root.toast_dismissing = false;
                                             root.toast_actions = None;

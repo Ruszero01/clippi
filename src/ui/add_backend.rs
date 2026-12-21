@@ -237,7 +237,7 @@ impl AddBackendPanel {
         self._test_task = Some(cx.spawn(async move |weak, cx| {
             let ok = background.await;
             if let Some(this) = weak.upgrade() {
-                let _ = this.update(cx, |panel, cx| {
+                this.update(cx, |panel, cx| {
                     panel.test_pending = false;
                     panel.test_ok = ok;
                     panel.test_error = if ok {

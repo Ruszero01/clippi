@@ -3551,7 +3551,7 @@ impl WindowManager {
                 );
                 if !is_visible {
                     log::warn!("wm show failed: window is still hidden after retry");
-                    let _ = this.update(cx, |wm, _cx| {
+                    this.update(cx, |wm, _cx| {
                         if wm.hwnd == hwnd {
                             wm.main_show_pending = false;
                             wm.visible = false;
@@ -3568,7 +3568,7 @@ impl WindowManager {
                 // Protect the freshly shown window while the first frame and the
                 // reload are still to come, then give the message loop one turn
                 // so WM_PAINT lands before the (possibly slow) reload blocks it.
-                let _ = this.update(cx, |wm, _cx| {
+                this.update(cx, |wm, _cx| {
                     wm.suppress_until =
                         Some(Instant::now() + Duration::from_millis(SUPPRESS_DURATION_MS));
                 });
@@ -3576,7 +3576,7 @@ impl WindowManager {
 
                 // Pixels are up: only now pay for the reload, and only after it
                 // start the suppression window the panel is entitled to.
-                let _ = this.update(cx, |wm, cx| wm.after_main_window_shown(cx));
+                this.update(cx, |wm, cx| wm.after_main_window_shown(cx));
             }));
         }
 
@@ -3639,18 +3639,18 @@ impl WindowManager {
                     }
                     // The app must be active before ordering front, otherwise
                     // keyboard events keep going to the previous app (doc §3.3).
-                    let _ = cx.update(|cx| cx.activate(true));
+                    cx.update(|cx| cx.activate(true));
                     WindowManager::activate_ns_window(ns_window);
                     // Same two-step as the Windows branch: protect the window,
                     // let the first frame land, then reload.
-                    let _ = this.update(cx, |wm, _cx| {
+                    this.update(cx, |wm, _cx| {
                         wm.suppress_until =
                             Some(Instant::now() + Duration::from_millis(SUPPRESS_DURATION_MS));
                     });
                     cx.background_executor()
                         .timer(Duration::from_millis(1))
                         .await;
-                    let _ = this.update(cx, |wm, cx| wm.after_main_window_shown(cx));
+                    this.update(cx, |wm, cx| wm.after_main_window_shown(cx));
                 }));
             }
         }
@@ -5200,7 +5200,7 @@ impl WindowManager {
                 if Instant::now() >= deadline {
                     // Never leave the user unable to open the window: force
                     // the size synchronously and disable further compaction.
-                    let _ = this.update(cx, |wm, _cx| {
+                    this.update(cx, |wm, _cx| {
                         if wm.surface_generation != restore_generation
                             || wm
                                 .main_compacted_state
@@ -5258,17 +5258,17 @@ impl WindowManager {
                 // Keep the existing activation semantics of `show_and_focus`
                 // (doc §3.3): the app must be active before ordering front,
                 // otherwise keyboard events keep going to the previous app.
-                let _ = cx.update(|cx| cx.activate(true));
+                cx.update(|cx| cx.activate(true));
                 Self::activate_ns_window(ns_window);
                 log::debug!("surface restore: main window shown");
-                let _ = this.update(cx, |wm, _cx| {
+                this.update(cx, |wm, _cx| {
                     wm.suppress_until =
                         Some(Instant::now() + Duration::from_millis(SUPPRESS_DURATION_MS));
                 });
                 cx.background_executor()
                     .timer(Duration::from_millis(1))
                     .await;
-                let _ = this.update(cx, |wm, cx| {
+                this.update(cx, |wm, cx| {
                     if wm.visible && wm.surface_generation == restore_generation {
                         wm.after_main_window_shown(cx);
                     }
@@ -5499,7 +5499,7 @@ impl WindowManager {
                 });
                 match decision {
                     Some(true) => {
-                        let _ = this.update(cx, |wm, _cx| {
+                        this.update(cx, |wm, _cx| {
                             if wm.quick_visible && wm.surface_generation == generation {
                                 wm.show_quick_macos_window();
                             }

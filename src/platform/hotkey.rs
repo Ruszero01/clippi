@@ -377,14 +377,14 @@ fn is_hook_hotkey(hotkey: HotKey) -> bool {
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 fn main_hotkey_works_in_clippi(hotkey: HotKey) -> bool {
-    if !hotkey.mods.is_empty() {
-        return true;
-    }
     #[cfg(target_os = "windows")]
-    if is_hook_hotkey(hotkey) {
-        return true;
+    {
+        !hotkey.mods.is_empty() || is_hook_hotkey(hotkey)
     }
-    false
+    #[cfg(target_os = "macos")]
+    {
+        !hotkey.mods.is_empty()
+    }
 }
 
 fn is_double_hotkey(value: &str) -> bool {

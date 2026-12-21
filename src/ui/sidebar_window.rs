@@ -56,7 +56,7 @@ pub fn open(
             let result = side_native
                 .ok_or("tag window native handle unavailable")
                 .and_then(|side| Attachment::install(main_native, side));
-            let _ = cx.update(|cx| match result {
+            cx.update(|cx| match result {
                 Ok(attachment) => {
                     sidebar_for_setup.update(cx, |sidebar, cx| {
                         sidebar.attach_window(attachment.clone(), cx);
