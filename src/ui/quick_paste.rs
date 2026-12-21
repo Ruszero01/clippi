@@ -69,7 +69,7 @@ const TOOLTIP_SEPARATOR_HEIGHT: f32 = 5.0;
 fn advanced_modifier_pressed(modifiers: Modifiers) -> bool {
     #[cfg(target_os = "macos")]
     {
-        modifiers.control || modifiers.secondary()
+        modifiers.control || modifiers.platform
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -557,7 +557,7 @@ impl QuickPasteView {
         let generation = self.cursor_blink_generation;
         self.cursor_blink_on = true;
         self._cursor_blink_task = Some(cx.spawn(async move |weak_view, cx| loop {
-            Timer::after(CURSOR_BLINK_INTERVAL).await;
+            cx.background_executor().timer(CURSOR_BLINK_INTERVAL).await;
             let keep_going = weak_view
                 .update(cx, |view, cx| {
                     if !view.query_focused || view.cursor_blink_generation != generation {
@@ -1311,7 +1311,7 @@ impl Render for QuickPasteView {
             .bg(theme.bg)
             .flex()
             .flex_col()
-            .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _window, cx| {
+            .on_scroll(cx.listener(|this, ev: &ScrollEvent, _window, cx| {
                 let pixel = ev.delta.pixel_delta(px(16.0));
                 if advanced_modifier_pressed(ev.modifiers) {
                     if matches!(ev.touch_phase, TouchPhase::Started) {

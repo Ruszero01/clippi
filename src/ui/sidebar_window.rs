@@ -45,12 +45,14 @@ pub fn open(
         window_min_size: Some(size(px(1.), px(1.))),
         ..Default::default()
     };
-    cx.open_window(options, move |window, cx| {
+    let open_task = cx.open_window(options, move |window, cx| {
         let side_native = native_handle(window);
         let sidebar_for_setup = sidebar.clone();
         let handle = gpui::Window::window_handle(window);
         cx.spawn(async move |cx| {
-            Timer::after(std::time::Duration::from_millis(1)).await;
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(1))
+                .await;
             let result = side_native
                 .ok_or("tag window native handle unavailable")
                 .and_then(|side| Attachment::install(main_native, side));
@@ -69,7 +71,12 @@ pub fn open(
         })
         .detach();
         cx.new(|cx| gpui_component::Root::new(sidebar, window, cx))
+    });
+    cx.spawn(async move |_| {
+        if let Err(error) = open_task.await {
+            log::error!("Failed to create tag sidebar window: {error}");
+        }
     })
-    .map_err(|error| error.to_string())?;
+    .detach();
     Ok(())
 }

@@ -1,0 +1,19 @@
+[package]
+name = "gpui_transitions"
+version = "0.1.5"
+authors = [ "cameronpcampbell" ]
+edition = "2024"
+description = "provides an API for interpolating between values in GPUI."
+license = "MIT"
+homepage = "https://github.com/astrum-chat/gpui_transitions"
+
+[features]
+test-support = ["gpui/test-support"]
+
+[dependencies]
+gpui = { version = "=0.3.0", default-features = false }
+
+[dev-dependencies]
+smallvec = "1.15.1"
+palette = "0.7.6"
+rand = "0.9.2"

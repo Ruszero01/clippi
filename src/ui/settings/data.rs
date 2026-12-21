@@ -522,15 +522,9 @@ impl SettingsPanel {
                                         };
                                         let new_path = new_path.path().to_path_buf();
                                         let path_str = new_path.to_string_lossy().to_string();
-                                        let old = match cx.read_entity(&state, |s, _cx| {
+                                        let old = cx.read_entity(&state, |s, _cx| {
                                             s.settings.resolve_db_path()
-                                        }) {
-                                            Ok(old) => old,
-                                            Err(e) => {
-                                                log::error!("failed to read settings: {e}");
-                                                return;
-                                            }
-                                        };
+                                        });
                                         if old == new_path {
                                             return;
                                         }
@@ -547,7 +541,7 @@ impl SettingsPanel {
                                         match cx.read_entity(&state, |s, _cx| {
                                             s.db.checkpoint_for_migration()
                                         }) {
-                                            Ok(Err(e)) => {
+                                            Err(e) => {
                                                 log::error!(
                                                     "checkpoint failed before migration: {e}"
                                                 );
@@ -559,11 +553,7 @@ impl SettingsPanel {
                                                 });
                                                 return;
                                             }
-                                            Err(e) => {
-                                                log::error!("failed to read database: {e}");
-                                                return;
-                                            }
-                                            Ok(Ok(())) => {}
+                                            Ok(()) => {}
                                         }
                                         match migrate_database(&old, &new_path) {
                                             Ok(()) => {

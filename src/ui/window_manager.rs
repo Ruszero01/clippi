@@ -861,16 +861,15 @@ impl WindowManager {
 
     fn start_poll_loop(&mut self, cx: &mut Context<Self>) {
         self._poll_task = Some(cx.spawn(async move |weak_self, cx| loop {
-            Timer::after(Duration::from_millis(
-                crate::services::poll_loop::POLL_INTERVAL_MS,
-            ))
-            .await;
+            cx.background_executor()
+                .timer(Duration::from_millis(
+                    crate::services::poll_loop::POLL_INTERVAL_MS,
+                ))
+                .await;
             let Some(this) = weak_self.upgrade() else {
                 break;
             };
-            if this.update(cx, |wm, cx| wm.poll(cx)).is_err() {
-                break;
-            }
+            this.update(cx, |wm, cx| wm.poll(cx));
         }));
     }
 
@@ -878,27 +877,24 @@ impl WindowManager {
     /// Gives responsive keyboard navigation without the 200ms main poll delay.
     fn start_quick_poll(&mut self, cx: &mut Context<Self>) {
         self._quick_poll_task = Some(cx.spawn(async move |weak_self, cx| loop {
-            Timer::after(Duration::from_millis(16)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(16))
+                .await;
             let Some(this) = weak_self.upgrade() else {
                 break;
             };
-            let visible = this.update(cx, |wm, _cx| wm.quick_visible).unwrap_or(false);
+            let visible = this.update(cx, |wm, _cx| wm.quick_visible);
             if !visible {
                 break;
             }
-            if this
-                .update(cx, |wm, cx| {
-                    wm.poll_hotkey(cx);
-                    wm.update_quick_type_shortcuts(cx);
-                    // Runs before the key batch so the Shift/Ctrl state the keys
-                    // are matched against is the freshest one in this tick.
-                    wm.poll_quick_click_outside(cx);
-                    wm.poll_quick_keys(cx);
-                })
-                .is_err()
-            {
-                break;
-            }
+            this.update(cx, |wm, cx| {
+                wm.poll_hotkey(cx);
+                wm.update_quick_type_shortcuts(cx);
+                // Runs before the key batch so the Shift/Ctrl state the keys
+                // are matched against is the freshest one in this tick.
+                wm.poll_quick_click_outside(cx);
+                wm.poll_quick_keys(cx);
+            });
         }));
     }
 
@@ -991,18 +987,18 @@ impl WindowManager {
 
     fn start_recording_poll(&mut self, cx: &mut Context<Self>) {
         self._recording_poll_task = Some(cx.spawn(async move |weak_self, cx| loop {
-            Timer::after(Duration::from_millis(16)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(16))
+                .await;
             let Some(this) = weak_self.upgrade() else {
                 break;
             };
-            let recording = this
-                .update(cx, |wm, cx| {
-                    wm.poll_recording(cx);
-                    wm.hotkey
-                        .as_ref()
-                        .is_some_and(|hotkey| hotkey.is_recording())
-                })
-                .unwrap_or(false);
+            let recording = this.update(cx, |wm, cx| {
+                wm.poll_recording(cx);
+                wm.hotkey
+                    .as_ref()
+                    .is_some_and(|hotkey| hotkey.is_recording())
+            });
             if !recording {
                 break;
             }
@@ -2257,13 +2253,13 @@ impl WindowManager {
         // window hides. A stale instance from a previous show can linger for a
         // single tick, which is harmless — it polls the same gate.
         cx.spawn(async move |weak_self, cx| loop {
-            Timer::after(Duration::from_millis(16)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(16))
+                .await;
             let Some(this) = weak_self.upgrade() else {
                 break;
             };
-            let keep_watching = this
-                .update(cx, |wm, cx| wm.poll_alt_hint_gate(cx))
-                .unwrap_or(false);
+            let keep_watching = this.update(cx, |wm, cx| wm.poll_alt_hint_gate(cx));
             if !keep_watching {
                 break;
             }
@@ -2939,16 +2935,16 @@ impl WindowManager {
             // Yield until the poll update has released GPUI's AppCell borrow
             // so synchronous WM_DPICHANGED / WM_SIZE / WM_MOVE callbacks can
             // re-borrow (Windows DPI re-entrancy).
-            Timer::after(Duration::from_millis(1)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(1))
+                .await;
 
             let Some(this) = weak_self.upgrade() else {
                 return;
             };
-            let should_move = this
-                .update(cx, |wm, _cx| {
-                    wm.visible && wm.hwnd == hwnd_isize && wm.topology_generation == generation
-                })
-                .unwrap_or(false);
+            let should_move = this.update(cx, |wm, _cx| {
+                wm.visible && wm.hwnd == hwnd_isize && wm.topology_generation == generation
+            });
             if !should_move || hwnd_isize == 0 {
                 return;
             }
@@ -3060,18 +3056,18 @@ impl WindowManager {
         let quick_window = self.quick_window;
         self._quick_monitor_migration_task = Some(cx.spawn(async move |weak_self, cx| {
             // Yield until the poll update has released GPUI's AppCell borrow.
-            Timer::after(Duration::from_millis(1)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(1))
+                .await;
 
             let Some(this) = weak_self.upgrade() else {
                 return;
             };
-            let should_position = this
-                .update(cx, |wm, _cx| {
-                    wm.quick_visible
-                        && wm.quick_hwnd == quick_hwnd
-                        && wm.topology_generation == generation
-                })
-                .unwrap_or(false);
+            let should_position = this.update(cx, |wm, _cx| {
+                wm.quick_visible
+                    && wm.quick_hwnd == quick_hwnd
+                    && wm.topology_generation == generation
+            });
             if !should_position || quick_hwnd == 0 {
                 return;
             }
@@ -3084,14 +3080,14 @@ impl WindowManager {
 
             // Phase 2: enforce the target-monitor client size with the frame
             // insets measured after the DPI change (two-phase pattern).
-            Timer::after(Duration::from_millis(1)).await;
-            let should_finish = this
-                .update(cx, |wm, _cx| {
-                    wm.quick_visible
-                        && wm.quick_hwnd == quick_hwnd
-                        && wm.topology_generation == generation
-                })
-                .unwrap_or(false);
+            cx.background_executor()
+                .timer(Duration::from_millis(1))
+                .await;
+            let should_finish = this.update(cx, |wm, _cx| {
+                wm.quick_visible
+                    && wm.quick_hwnd == quick_hwnd
+                    && wm.topology_generation == generation
+            });
             if !should_finish {
                 return;
             }
@@ -3494,7 +3490,7 @@ impl WindowManager {
             self._main_show_task = Some(cx.spawn(async move |weak_self, cx| {
                 // Yield until the WindowManager update that handled the hotkey
                 // or tray action has released GPUI's AppCell borrow.
-                Timer::after(Duration::from_millis(1)).await;
+                cx.background_executor().timer(Duration::from_millis(1)).await;
 
                 let Some(this) = weak_self.upgrade() else {
                     return;
@@ -3520,8 +3516,7 @@ impl WindowManager {
                             return false;
                         }
                         true
-                    })
-                    .unwrap_or(false);
+                    });
                 if !proceed {
                     return;
                 }
@@ -3579,7 +3574,7 @@ impl WindowManager {
                     wm.suppress_until =
                         Some(Instant::now() + Duration::from_millis(SUPPRESS_DURATION_MS));
                 });
-                Timer::after(Duration::from_millis(1)).await;
+                cx.background_executor().timer(Duration::from_millis(1)).await;
 
                 // Pixels are up: only now pay for the reload, and only after it
                 // start the suppression window the panel is entitled to.
@@ -3612,32 +3607,32 @@ impl WindowManager {
                 self._main_show_task = Some(cx.spawn(async move |weak_self, cx| {
                     // Yield until the WindowManager update that handled the
                     // hotkey or tray action has released GPUI's app borrow.
-                    Timer::after(Duration::from_millis(1)).await;
+                    cx.background_executor()
+                        .timer(Duration::from_millis(1))
+                        .await;
 
                     let Some(this) = weak_self.upgrade() else {
                         return;
                     };
-                    let proceed = this
-                        .update(cx, |wm, _cx| {
-                            if ns_window == 0 {
-                                log::info!("wm show aborted reason=ns_window_zero");
-                                wm.main_show_pending = false;
-                                return false;
-                            }
-                            if !(wm.visible && wm.ns_window == ns_window) {
-                                log::info!(
-                                    "wm show aborted reason=state_changed visible={}",
-                                    wm.visible
-                                );
-                                wm.main_show_pending = false;
-                                // See the Windows branch: never keep a "visible"
-                                // state bit for a window that was not ordered front.
-                                wm.visible = false;
-                                return false;
-                            }
-                            true
-                        })
-                        .unwrap_or(false);
+                    let proceed = this.update(cx, |wm, _cx| {
+                        if ns_window == 0 {
+                            log::info!("wm show aborted reason=ns_window_zero");
+                            wm.main_show_pending = false;
+                            return false;
+                        }
+                        if !(wm.visible && wm.ns_window == ns_window) {
+                            log::info!(
+                                "wm show aborted reason=state_changed visible={}",
+                                wm.visible
+                            );
+                            wm.main_show_pending = false;
+                            // See the Windows branch: never keep a "visible"
+                            // state bit for a window that was not ordered front.
+                            wm.visible = false;
+                            return false;
+                        }
+                        true
+                    });
                     if !proceed {
                         return;
                     }
@@ -3654,7 +3649,9 @@ impl WindowManager {
                         wm.suppress_until =
                             Some(Instant::now() + Duration::from_millis(SUPPRESS_DURATION_MS));
                     });
-                    Timer::after(Duration::from_millis(1)).await;
+                    cx.background_executor()
+                        .timer(Duration::from_millis(1))
+                        .await;
                     let _ = this.update(cx, |wm, cx| wm.after_main_window_shown(cx));
                 }));
             }
@@ -4384,16 +4381,16 @@ impl WindowManager {
             self._quick_position_task = Some(cx.spawn(async move |weak_self, cx| {
                 // Yield until the WindowManager update that handled the hotkey
                 // has released GPUI's AppCell borrow.
-                Timer::after(Duration::from_millis(1)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(1))
+                    .await;
 
                 let Some(this) = weak_self.upgrade() else {
                     return;
                 };
-                let should_position = this
-                    .update(cx, |wm, _cx| {
-                        wm.quick_visible && wm.quick_hwnd == quick_hwnd
-                    })
-                    .unwrap_or(false);
+                let should_position = this.update(cx, |wm, _cx| {
+                    wm.quick_visible && wm.quick_hwnd == quick_hwnd
+                });
                 if !should_position || quick_hwnd == 0 {
                     return;
                 }
@@ -4404,12 +4401,12 @@ impl WindowManager {
 
                 // Let WM_DPICHANGED update GPUI before measuring the new frame
                 // insets and enforcing the final target-monitor client size.
-                Timer::after(Duration::from_millis(1)).await;
-                let should_finish = this
-                    .update(cx, |wm, _cx| {
-                        wm.quick_visible && wm.quick_hwnd == quick_hwnd
-                    })
-                    .unwrap_or(false);
+                cx.background_executor()
+                    .timer(Duration::from_millis(1))
+                    .await;
+                let should_finish = this.update(cx, |wm, _cx| {
+                    wm.quick_visible && wm.quick_hwnd == quick_hwnd
+                });
                 if !should_finish {
                     return;
                 }
@@ -5083,21 +5080,21 @@ impl WindowManager {
         self._main_compact_task = Some(cx.spawn(async move |weak_self, cx| {
             let deadline = Instant::now() + Duration::from_millis(100);
             loop {
-                Timer::after(Duration::from_millis(10)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(10))
+                    .await;
                 let Some(this) = weak_self.upgrade() else {
                     return;
                 };
-                let (alive, still_hidden, reached) = this
-                    .update(cx, |wm, _cx| {
-                        let alive = wm
-                            .main_compacted_state
-                            .as_ref()
-                            .is_some_and(|s| s.generation == generation)
-                            && wm.surface_generation == generation;
-                        let reached = wm.macos_window_content_size_is(ns_window_ptr, 1.0, 1.0);
-                        (alive, !wm.visible, reached)
-                    })
-                    .unwrap_or((false, false, false));
+                let (alive, still_hidden, reached) = this.update(cx, |wm, _cx| {
+                    let alive = wm
+                        .main_compacted_state
+                        .as_ref()
+                        .is_some_and(|s| s.generation == generation)
+                        && wm.surface_generation == generation;
+                    let reached = wm.macos_window_content_size_is(ns_window_ptr, 1.0, 1.0);
+                    (alive, !wm.visible, reached)
+                });
                 if !alive || !still_hidden {
                     return; // superseded or re-shown before the shrink landed
                 }
@@ -5179,23 +5176,23 @@ impl WindowManager {
         self._main_restore_task = Some(cx.spawn(async move |weak_self, cx| {
             let deadline = Instant::now() + Duration::from_millis(100);
             loop {
-                Timer::after(Duration::from_millis(10)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(10))
+                    .await;
                 let Some(this) = weak_self.upgrade() else {
                     return;
                 };
-                let (active, still_visible, reached) = this
-                    .update(cx, |wm, _cx| {
-                        (
-                            wm.surface_generation == restore_generation
-                                && wm
-                                    .main_compacted_state
-                                    .as_ref()
-                                    .is_some_and(|s| s.generation == restore_generation),
-                            wm.visible,
-                            wm.macos_window_content_size_is(ns_window, target_w, target_h),
-                        )
-                    })
-                    .unwrap_or((false, false, false));
+                let (active, still_visible, reached) = this.update(cx, |wm, _cx| {
+                    (
+                        wm.surface_generation == restore_generation
+                            && wm
+                                .main_compacted_state
+                                .as_ref()
+                                .is_some_and(|s| s.generation == restore_generation),
+                        wm.visible,
+                        wm.macos_window_content_size_is(ns_window, target_w, target_h),
+                    )
+                });
                 if !active || !still_visible {
                     return; // superseded or hidden again while restoring
                 }
@@ -5234,27 +5231,24 @@ impl WindowManager {
             let Some(this) = weak_self.upgrade() else {
                 return;
             };
-            let shown = this
-                .update(cx, |wm, _cx| {
-                    if !wm.visible
-                        || wm.surface_generation != restore_generation
-                        || wm
-                            .main_compacted_state
-                            .as_ref()
-                            .is_none_or(|s| s.generation != restore_generation)
-                    {
-                        return None;
-                    }
-                    // Clear the guard only in the same update that claims the
-                    // confirmed full-size window, before it is positioned and
-                    // ordered front. This prevents the 200 ms geometry poll from
-                    // ever observing an in-flight 1×1 restore as a normal
-                    // visible window.
-                    wm.main_compacted_state = None;
-                    Some((wm.calculate_position(), wm.ns_window))
-                })
-                .ok()
-                .flatten();
+            let shown = this.update(cx, |wm, _cx| {
+                if !wm.visible
+                    || wm.surface_generation != restore_generation
+                    || wm
+                        .main_compacted_state
+                        .as_ref()
+                        .is_none_or(|s| s.generation != restore_generation)
+                {
+                    return None;
+                }
+                // Clear the guard only in the same update that claims the
+                // confirmed full-size window, before it is positioned and
+                // ordered front. This prevents the 200 ms geometry poll from
+                // ever observing an in-flight 1×1 restore as a normal
+                // visible window.
+                wm.main_compacted_state = None;
+                Some((wm.calculate_position(), wm.ns_window))
+            });
             // Position and order front outside the app borrow: the move must not
             // be made while an update is on the stack (see `position_ns_window`).
             // Nothing is awaited in between, so the window still appears at the
@@ -5273,7 +5267,9 @@ impl WindowManager {
                     wm.suppress_until =
                         Some(Instant::now() + Duration::from_millis(SUPPRESS_DURATION_MS));
                 });
-                Timer::after(Duration::from_millis(1)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(1))
+                    .await;
                 let _ = this.update(cx, |wm, cx| {
                     if wm.visible && wm.surface_generation == restore_generation {
                         wm.after_main_window_shown(cx);
@@ -5338,21 +5334,21 @@ impl WindowManager {
         self._quick_compact_task = Some(cx.spawn(async move |weak_self, cx| {
             let deadline = Instant::now() + Duration::from_millis(100);
             loop {
-                Timer::after(Duration::from_millis(10)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(10))
+                    .await;
                 let Some(this) = weak_self.upgrade() else {
                     return;
                 };
-                let (alive, still_hidden, reached) = this
-                    .update(cx, |wm, _cx| {
-                        let alive = wm
-                            .quick_compacted_state
-                            .as_ref()
-                            .is_some_and(|s| s.generation == generation)
-                            && wm.surface_generation == generation;
-                        let reached = wm.macos_window_content_size_is(ns_window_ptr, 1.0, 1.0);
-                        (alive, !wm.quick_visible, reached)
-                    })
-                    .unwrap_or((false, false, false));
+                let (alive, still_hidden, reached) = this.update(cx, |wm, _cx| {
+                    let alive = wm
+                        .quick_compacted_state
+                        .as_ref()
+                        .is_some_and(|s| s.generation == generation)
+                        && wm.surface_generation == generation;
+                    let reached = wm.macos_window_content_size_is(ns_window_ptr, 1.0, 1.0);
+                    (alive, !wm.quick_visible, reached)
+                });
                 if !alive || !still_hidden {
                     return; // superseded or re-shown before the shrink landed
                 }
@@ -5443,16 +5439,16 @@ impl WindowManager {
             // released GPUI's app borrow; every step below re-enters GPUI and
             // would otherwise be dropped (see
             // `show_quick_macos_window_deferred`).
-            Timer::after(Duration::from_millis(1)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(1))
+                .await;
 
             let Some(this) = weak_self.upgrade() else {
                 return;
             };
-            let should_apply = this
-                .update(cx, |wm, _cx| {
-                    wm.quick_visible && wm.surface_generation == generation
-                })
-                .unwrap_or(false);
+            let should_apply = this.update(cx, |wm, _cx| {
+                wm.quick_visible && wm.surface_generation == generation
+            });
             if !should_apply {
                 return; // superseded, or hidden before the frame landed
             }
@@ -5463,7 +5459,7 @@ impl WindowManager {
             // update released the app borrow and GPUI's `on_resize` can update
             // `viewport_size`. Calling AppKit's resize directly here would
             // re-enter the borrow we are currently inside.
-            let window_handle = this.update(cx, |wm, _cx| wm.quick_window).ok().flatten();
+            let window_handle = this.update(cx, |wm, _cx| wm.quick_window);
             if let Some(handle) = window_handle {
                 let _ = cx.update_window(handle, |_view, window, _cx| {
                     window.resize(size(px(QUICK_WINDOW_WIDTH), px(height)));
@@ -5471,7 +5467,7 @@ impl WindowManager {
             }
             // Reposition through AppKit, outside the borrow for the same reason
             // the resize above goes through GPUI (see `position_ns_window`).
-            let quick_ns_window = this.update(cx, |wm, _cx| wm.quick_ns_window).unwrap_or(0);
+            let quick_ns_window = this.update(cx, |wm, _cx| wm.quick_ns_window);
             Self::position_ns_window(quick_ns_window, x, y);
 
             // Confirm the native size before showing so the popup can never
@@ -5480,29 +5476,29 @@ impl WindowManager {
             // misbehaves.
             let deadline = Instant::now() + Duration::from_millis(100);
             loop {
-                Timer::after(Duration::from_millis(5)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(5))
+                    .await;
                 let Some(this) = weak_self.upgrade() else {
                     return;
                 };
-                let decision = this
-                    .update(cx, |wm, _cx| {
-                        if !wm.quick_visible || wm.surface_generation != generation {
-                            return Some(false);
-                        }
-                        if wm.macos_window_content_size_is(ns_window, target_w, target_h) {
-                            Some(true)
-                        } else if Instant::now() >= deadline {
-                            wm.macos_compaction_disabled = true;
-                            log::warn!(
-                                "quick show: resize not confirmed within 100ms; \
+                let decision = this.update(cx, |wm, _cx| {
+                    if !wm.quick_visible || wm.surface_generation != generation {
+                        return Some(false);
+                    }
+                    if wm.macos_window_content_size_is(ns_window, target_w, target_h) {
+                        Some(true)
+                    } else if Instant::now() >= deadline {
+                        wm.macos_compaction_disabled = true;
+                        log::warn!(
+                            "quick show: resize not confirmed within 100ms; \
                                  compaction disabled (gen {generation})"
-                            );
-                            Some(true)
-                        } else {
-                            None
-                        }
-                    })
-                    .unwrap_or(Some(false));
+                        );
+                        Some(true)
+                    } else {
+                        None
+                    }
+                });
                 match decision {
                     Some(true) => {
                         let _ = this.update(cx, |wm, _cx| {

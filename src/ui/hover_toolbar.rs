@@ -520,6 +520,7 @@ impl RenderOnce for HoverToolbar {
                     .border(sc(1.))
                     .border_color(if is_hovered { accent } else { pill_border })
                     .shadow(vec![BoxShadow {
+                        inset: false,
                         color: pill_shadow.into(),
                         offset: point(sc(0.), sc(if below_card { 0.5 } else { -0.5 })),
                         blur_radius: sc(1.),

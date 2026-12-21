@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use gpui_component::input::InputState;
-use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarShow};
+use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use gpui_transitions::WindowUseTransition;
 
 mod clipboard;
@@ -727,7 +727,7 @@ impl Render for SettingsPanel {
                                     .w(px(16.))
                                     .child(
                                         Scrollbar::vertical(&self.scroll_handle)
-                                            .scrollbar_show(ScrollbarShow::Scrolling),
+                                            .mode(ScrollbarMode::Scrolling),
                                     ),
                             ),
                     ),
@@ -1360,7 +1360,7 @@ impl SettingsPanel {
             if let Some(row) = scroll_handle.bounds_for_item(current_index) {
                 let viewport_top = f32::from(scroll_handle.bounds().top());
                 let row_top = f32::from(row.top());
-                let max_scroll = f32::from(scroll_handle.max_offset().height);
+                let max_scroll = f32::from(scroll_handle.max_offset().y);
                 let y = px((viewport_top - row_top).clamp(-max_scroll, 0.0));
                 scroll_handle.set_offset(point(px(0.), y));
             }

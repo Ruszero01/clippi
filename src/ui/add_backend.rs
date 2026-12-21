@@ -477,7 +477,8 @@ impl AddBackendPanel {
                     move |window, cx| {
                         let name = name_input.read(cx).value().to_string();
                         if name.trim().is_empty() {
-                            name_input.update(cx, |input, cx| input.focus_handle(cx).focus(window));
+                            name_input
+                                .update(cx, |input, cx| input.focus_handle(cx).focus(window, cx));
                             wm.update(cx, |wm, cx| {
                                 wm.show_warning_toast(I18nKey::BackendNameRequired.text(), cx);
                             });
@@ -584,7 +585,7 @@ impl AddBackendPanel {
                                 let name = name_input.read(cx).value().to_string();
                                 if name.trim().is_empty() {
                                     name_input.update(cx, |input, cx| {
-                                        input.focus_handle(cx).focus(window)
+                                        input.focus_handle(cx).focus(window, cx)
                                     });
                                     wm.update(cx, |wm, cx| {
                                         wm.show_warning_toast(
@@ -597,7 +598,7 @@ impl AddBackendPanel {
                                 let root_url = url_input.read(cx).value().to_string();
                                 if root_url.trim().is_empty() {
                                     url_input.update(cx, |input, cx| {
-                                        input.focus_handle(cx).focus(window)
+                                        input.focus_handle(cx).focus(window, cx)
                                     });
                                     wm.update(cx, |wm, cx| {
                                         wm.show_warning_toast(
