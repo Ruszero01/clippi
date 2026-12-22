@@ -13,17 +13,10 @@ jobs:
   package:
     strategy:
       fail-fast: false
+      # The two Mac packages from the initial run are already complete. A push
+      # to this workflow retries Windows only; a manual run packages all three.
       matrix:
-        include:
-          - runner: macos-15
-            target: aarch64-apple-darwin
-            arch: aarch64
-          - runner: macos-15-intel
-            target: x86_64-apple-darwin
-            arch: x86_64
-          - runner: windows-latest
-            target: x86_64-pc-windows-msvc
-            arch: x64
+        include: ${{ fromJSON(github.event_name == 'push' && '[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","arch":"x64"}]' || '[{"runner":"macos-15","target":"aarch64-apple-darwin","arch":"aarch64"},{"runner":"macos-15-intel","target":"x86_64-apple-darwin","arch":"x86_64"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","arch":"x64"}]') }}
     runs-on: ${{ matrix.runner }}
     name: Package ${{ matrix.target }}
     env:
@@ -42,22 +35,43 @@ jobs:
           if ! xcrun metal --version; then
             xcodebuild -downloadComponent MetalToolchain
           fi
+      - name: Install and locate NSIS
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $command = Get-Command makensis.exe -ErrorAction SilentlyContinue
+          if (-not $command) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\NSIS\makensis.exe",
+            "$env:ProgramFiles\NSIS\makensis.exe",
+            "$env:ChocolateyInstall\bin\makensis.exe"
+          )
+          if ($command) { $candidates += $command.Source }
+          $nsis = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $nsis) { throw "NSIS compiler is unavailable" }
+          & $nsis /VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "NSIS_EXE=$nsis" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Build optimized test application
         run: cargo +1.100.1 build --locked --profile dist --target ${{ matrix.target }}
       - name: Package Windows installer
         if: runner.os == 'Windows'
-        shell: bash
+        shell: pwsh
         run: |
-          VERSION="$(cargo metadata --no-deps --format-version=1 | jq -r '.packages[] | select(.name == "clippi") | .version')"
-          TEST_VERSION="${VERSION}-gpui-0.3.0-test"
-          STAGING="target/nsis-test-staging"
-          mkdir -p "$STAGING" target/test-packages
-          cp "target/${{ matrix.target }}/dist/clippi.exe" "$STAGING/"
-          cp assets/LOGO_notext.ico "$STAGING/app.ico"
-          cp LICENSE "$STAGING/LICENSE.txt"
-          STAGING_WIN="$(cygpath -w "$PWD/$STAGING")"
-          "C:/Program Files (x86)/NSIS/makensis.exe" //INPUTCHARSET UTF8 //DVERSION="$TEST_VERSION" "//DSTAGING=$STAGING_WIN" installer.nsi
-          cp "$STAGING/Clippi_${TEST_VERSION}_x64-setup.exe" target/test-packages/
+          $metadata = cargo +1.100.1 metadata --no-deps --format-version=1 | ConvertFrom-Json
+          $version = ($metadata.packages | Where-Object name -eq clippi).version
+          $testVersion = "$version-gpui-0.3.0-test"
+          $staging = Join-Path $PWD 'target/nsis-test-staging'
+          New-Item -ItemType Directory -Force $staging, 'target/test-packages' | Out-Null
+          Copy-Item 'target/${{ matrix.target }}/dist/clippi.exe' $staging
+          Copy-Item 'assets/LOGO_notext.ico' (Join-Path $staging 'app.ico')
+          Copy-Item LICENSE (Join-Path $staging 'LICENSE.txt')
+          & $env:NSIS_EXE /INPUTCHARSET UTF8 "/DVERSION=$testVersion" "/DSTAGING=$staging" installer.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item (Join-Path $staging "Clippi_${testVersion}_x64-setup.exe") 'target/test-packages/'
       - name: Package macOS DMG
         if: runner.os == 'macOS'
         shell: bash
