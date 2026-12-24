@@ -1379,9 +1379,12 @@ impl SettingsPanel {
             // ── Fresh migration: target is empty ──
             match migrate_database(&old_path, &target_db) {
                 Ok(()) => {
+                    crate::core::paths::merge_images_dir(&old_path, &target_db);
+                    let mut settings = self.state.read(cx).settings.clone();
+                    settings.db_path = new_db_path;
                     self.finalize_reset(
                         &target_config,
-                        &new_db_path,
+                        &settings,
                         &exe_dir,
                         dialog.selected,
                         cx,
@@ -1420,21 +1423,22 @@ impl SettingsPanel {
                         );
                     }
                     Err(e) => {
-                        log::error!("reset: DB merge failed, falling back to copy: {e}");
-                        // Fall back to simple copy on merge failure.
-                        if let Err(e2) = migrate_database(old_path, target_db) {
-                            cx.emit(SettingsEvent::DataError(e2));
-                            return;
-                        }
+                        log::error!("reset: DB merge failed: {e}");
+                        cx.emit(SettingsEvent::DataError(format!(
+                            "{}: {e}",
+                            I18nKey::ErrDataOp.text()
+                        )));
+                        return;
                     }
                 }
             }
             Err(e) => {
-                log::error!("reset: failed to open target DB, falling back to copy: {e}");
-                if let Err(e2) = migrate_database(old_path, target_db) {
-                    cx.emit(SettingsEvent::DataError(e2));
-                    return;
-                }
+                log::error!("reset: failed to open target DB: {e}");
+                cx.emit(SettingsEvent::DataError(format!(
+                    "{}: {e}",
+                    I18nKey::ErrDataOp.text()
+                )));
+                return;
             }
         }
 
@@ -1468,17 +1472,13 @@ impl SettingsPanel {
             s.db_path = new_db_path.to_string();
             s
         };
-        self.state.update(cx, |s, _cx| {
-            s.settings = merged;
-        });
-
         // ── 3. Merge images directories. ──
         let copied = crate::core::paths::merge_images_dir(old_path, target_db);
         if copied > 0 {
             log::info!("reset: copied {copied} image files");
         }
 
-        self.finalize_reset(target_config, new_db_path, exe_dir, selected, cx);
+        self.finalize_reset(target_config, &merged, exe_dir, selected, cx);
     }
 
     /// Save config to target location, clean up exe-dir config if switching to
@@ -1486,32 +1486,39 @@ impl SettingsPanel {
     fn finalize_reset(
         &mut self,
         target_config: &std::path::Path,
-        new_db_path: &str,
+        settings: &crate::core::settings::AppSettings,
         exe_dir: &std::path::Path,
         selected: StorageMode,
         cx: &mut Context<Self>,
     ) {
-        // Update in-memory db_path (may have been overridden by merge).
-        self.state.update(cx, |s, _cx| {
-            s.settings.db_path = new_db_path.to_string();
-        });
-
-        // Save config to the target location explicitly.
-        let settings = self.state.read(cx).settings.clone();
-        if let Ok(content) = toml::to_string_pretty(&settings) {
-            if let Some(parent) = target_config.parent() {
-                let _ = std::fs::create_dir_all(parent);
+        let save = || -> Result<(), Box<dyn std::error::Error>> {
+            let content = toml::to_string_pretty(settings)?;
+            let parent = target_config.parent().expect("storage config has a parent");
+            std::fs::create_dir_all(parent)?;
+            let mut config = tempfile::NamedTempFile::new_in(parent)?;
+            std::io::Write::write_all(&mut config, content.as_bytes())?;
+            config.persist(target_config)?;
+            crate::core::paths::set_archive_storage_override(
+                exe_dir,
+                selected == StorageMode::System,
+            )?;
+            if selected == StorageMode::System {
+                match std::fs::remove_file(exe_dir.join("clippi.toml")) {
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    result => result?,
+                }
             }
-            let _ = std::fs::write(target_config, content);
+            crate::core::settings::spawn_new_process()?;
+            Ok(())
+        };
+        if let Err(error) = save() {
+            log::error!("reset: failed to activate target storage: {error}");
+            cx.emit(SettingsEvent::DataError(format!(
+                "{}: {error}",
+                I18nKey::ErrDataOp.text()
+            )));
+            return;
         }
-
-        // When switching to system mode, remove the old config from the
-        // exe dir so that is_portable_mode() returns false on next startup.
-        if selected == StorageMode::System {
-            let _ = std::fs::remove_file(exe_dir.join("clippi.toml"));
-        }
-
-        let _ = crate::core::settings::spawn_new_process();
         cx.quit();
     }
 

@@ -184,6 +184,10 @@ jobs:
           cp "$STAGING"/Clippi_*_x64-setup.exe target/distrib/
           sha256sum target/distrib/Clippi_*_x64-setup.exe > target/distrib/Clippi_"${VERSION}"_x64-setup.exe.sha256
           echo "Built NSIS installer: target/distrib/Clippi_${VERSION}_x64-setup.exe"
+      - name: Mark Windows ZIP as portable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/mark_windows_portable_archive.ps1
       - name: Build macOS .dmg
         if: runner.os == 'macOS'
         run: |

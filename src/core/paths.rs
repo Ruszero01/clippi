@@ -9,6 +9,8 @@ use std::sync::OnceLock;
 const APP_DIR_NAME: &str = "Clippi";
 const CONFIG_FILE: &str = "clippi.toml";
 const DB_FILE: &str = "clippi.db";
+const PORTABLE_MARKER: &str = "clippi.portable";
+const SYSTEM_OVERRIDE: &str = "clippi.system";
 
 /// Convert Windows canonical drive/UNC paths to ordinary user-facing paths.
 /// Leave device and volume namespaces intact rather than changing their meaning.
@@ -34,21 +36,37 @@ pub fn without_verbatim_prefix(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-/// Cached portable-mode flag — true when the exe directory is writable.
+/// Cached portable-mode flag.
 static IS_PORTABLE: AtomicBool = AtomicBool::new(false);
 
 /// Initialise portable mode detection. Call once at startup.
 ///
-/// Portable mode is active when a config file (`clippi.toml`) already exists
-/// in the executable directory. This is more reliable than probing for
-/// writability — on Windows, the writable test can give inconsistent results
-/// across runs (UAC, antivirus, filesystem quirks), causing the config and
-/// database location to oscillate between exe_dir and app_data_dir.
+/// The Windows archive carries a portable marker. Existing portable installs
+/// without a marker still use their executable-local configuration.
 pub fn init_portable_mode() {
     let exe = exe_dir();
-    let portable = exe.join(CONFIG_FILE).exists();
+    let portable = portable_mode_at(&exe);
     IS_PORTABLE.store(portable, Ordering::Relaxed);
     log::info!("Portable mode: {} (exe_dir: {})", portable, exe.display());
+}
+
+fn portable_mode_at(dir: &Path) -> bool {
+    !dir.join(SYSTEM_OVERRIDE).is_file()
+        && (dir.join(PORTABLE_MARKER).is_file() || dir.join(CONFIG_FILE).is_file())
+}
+
+/// Keep a user's explicit system-directory selection across archive upgrades.
+pub(crate) fn set_archive_storage_override(dir: &Path, use_system: bool) -> std::io::Result<()> {
+    let path = dir.join(SYSTEM_OVERRIDE);
+    if use_system && dir.join(PORTABLE_MARKER).is_file() {
+        fs::File::create(path)?;
+    } else if !use_system {
+        match fs::remove_file(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            result => result?,
+        }
+    }
+    Ok(())
 }
 
 /// The directory containing the running executable.
@@ -59,7 +77,7 @@ fn exe_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// Returns true when the exe directory is writable (portable mode active).
+/// Returns true when executable-local storage is active.
 pub fn is_portable_mode() -> bool {
     IS_PORTABLE.load(Ordering::Relaxed)
 }
@@ -309,7 +327,7 @@ fn ensure_app_data_dir() -> std::io::Result<()> {
 /// Non-fatal: logs warnings on failure.
 pub fn migrate_legacy_files() {
     // --- Portable mode — data lives in exe dir, no legacy migration needed. ---
-    if is_portable_mode() {
+    if is_portable_mode() || exe_dir().join(PORTABLE_MARKER).is_file() {
         log::info!("Portable mode: skipping legacy migration");
         return;
     }
@@ -383,7 +401,9 @@ fn migrate_legacy_files_from(legacy_dir: &Path, data_dir: &Path) {
 /// Copies: clippi.db, clippi.toml (if exists), images/ directory (if exists).
 /// Non-fatal: logs warnings on failure, the app will start with a fresh DB.
 pub fn migrate_portable_data() {
-    if !is_portable_mode() {
+    // A packaged green copy starts with its own data. The system directory
+    // may belong to a separate installed copy.
+    if !is_portable_mode() || exe_dir().join(PORTABLE_MARKER).is_file() {
         return;
     }
 
@@ -499,6 +519,27 @@ fn copy_dir_recursive_missing(src: &Path, dst: &Path) {
 #[cfg(test)]
 mod tests {
     use super::{migrate_legacy_files_from, CONFIG_FILE, DB_FILE};
+
+    #[test]
+    fn archive_starts_portable_and_keeps_an_explicit_system_selection() {
+        use super::{portable_mode_at, set_archive_storage_override, PORTABLE_MARKER};
+
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        assert!(!portable_mode_at(dir));
+
+        std::fs::write(dir.join(CONFIG_FILE), "").unwrap();
+        assert!(portable_mode_at(dir));
+        std::fs::remove_file(dir.join(CONFIG_FILE)).unwrap();
+
+        std::fs::write(dir.join(PORTABLE_MARKER), "").unwrap();
+        assert!(portable_mode_at(dir));
+        set_archive_storage_override(dir, true).unwrap();
+        std::fs::write(dir.join(PORTABLE_MARKER), "").unwrap();
+        assert!(!portable_mode_at(dir));
+        set_archive_storage_override(dir, false).unwrap();
+        assert!(portable_mode_at(dir));
+    }
 
     #[cfg(target_os = "windows")]
     #[test]
