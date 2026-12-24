@@ -1695,7 +1695,7 @@ impl ClipboardListener for PollingClipboardListener {
 
                 // ── Capture source identity once (before opening clipboard) ──
                 #[cfg(target_os = "windows")]
-                let (sequence, owner) = (current_clipboard_seq(), current_clipboard_owner());
+                let sequence = current_clipboard_seq();
                 let source_info = source::get_clipboard_owner_info();
 
                 // ── Clone blacklist snapshot and release the read-lock ──
@@ -1737,27 +1737,23 @@ impl ClipboardListener for PollingClipboardListener {
                 };
                 #[cfg(target_os = "windows")]
                 let detection = if capture_allowed {
+                    // Temporary clipboard owners can disappear while their
+                    // data remains available. Track the write by sequence.
+                    let still_current = || {
+                        running.load(Ordering::SeqCst)
+                            && !batch_pasting.load(Ordering::SeqCst)
+                            && !skip_next.load(Ordering::SeqCst)
+                            && current_clipboard_seq() == sequence
+                    };
                     retry_windows_capture(
                         || match capture() {
                             DetectionResult::None => None,
                             result => Some(result),
                         },
-                        || {
-                            running.load(Ordering::SeqCst)
-                                && !batch_pasting.load(Ordering::SeqCst)
-                                && !skip_next.load(Ordering::SeqCst)
-                                && current_clipboard_seq() == sequence
-                                && current_clipboard_owner() == owner
-                        },
+                        &still_current,
                         |duration| {
                             let deadline = Instant::now() + duration;
-                            while Instant::now() < deadline
-                                && running.load(Ordering::SeqCst)
-                                && !batch_pasting.load(Ordering::SeqCst)
-                                && !skip_next.load(Ordering::SeqCst)
-                                && current_clipboard_seq() == sequence
-                                && current_clipboard_owner() == owner
-                            {
+                            while Instant::now() < deadline && still_current() {
                                 thread::sleep(
                                     deadline
                                         .saturating_duration_since(Instant::now())

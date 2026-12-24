@@ -145,6 +145,12 @@ impl Render for Titlebar {
             window,
             cx,
         );
+        let pin_hint_progress = shortcut_progress(
+            ("titlebar-pin-shortcut", hint_generation),
+            alt_pressed && self.alt_shortcuts_available,
+            window,
+            cx,
+        );
         let emoji_hint_progress = shortcut_progress(
             ("titlebar-emoji-shortcut", hint_generation),
             alt_pressed && self.emoji_shortcut_available && emoji_enabled,
@@ -437,29 +443,37 @@ impl Render for Titlebar {
                     })
                     // --- Pin button (28x28) ---
                     .child(
-                        titlebar_button("titlebar-pin", theme)
-                            .tooltip(move |window, cx| {
-                                let label = if pinned {
-                                    I18nKey::TitlebarTooltipUnpin.text()
-                                } else {
-                                    I18nKey::TitlebarTooltipPin.text()
-                                };
-                                Tooltip::element(move |_window, _cx| {
-                                    div().text_size(fs(10.)).child(label)
-                                })
-                                .build(window, cx)
-                            })
-                            .on_mouse_down(MouseButton::Left, move |_ev, _window, cx| {
-                                pin_titlebar.update(cx, |_titlebar, cx| {
-                                    cx.emit(TitlebarEvent::TogglePin);
-                                });
-                            })
+                        div()
+                            .relative()
                             .child(
-                                div()
-                                    .text_size(fs(15.))
-                                    .font_family("iconfont")
-                                    .text_color(if pinned { accent } else { text_2 })
-                                    .child("\u{e633}"),
+                                titlebar_button("titlebar-pin", theme)
+                                    .tooltip(move |window, cx| {
+                                        let label = if pinned {
+                                            I18nKey::TitlebarTooltipUnpin.text()
+                                        } else {
+                                            I18nKey::TitlebarTooltipPin.text()
+                                        };
+                                        Tooltip::element(move |_window, _cx| {
+                                            div().text_size(fs(10.)).child(label)
+                                        })
+                                        .build(window, cx)
+                                    })
+                                    .on_mouse_down(MouseButton::Left, move |_ev, _window, cx| {
+                                        pin_titlebar.update(cx, |_titlebar, cx| {
+                                            cx.emit(TitlebarEvent::TogglePin);
+                                        });
+                                    })
+                                    .child(
+                                        div()
+                                            .text_size(fs(15.))
+                                            .font_family("iconfont")
+                                            .text_color(if pinned { accent } else { text_2 })
+                                            .child("\u{e633}"),
+                                    ),
+                            )
+                            .when(
+                                self.alt_shortcuts_available && pin_hint_progress > 0.001,
+                                |slot| slot.child(shortcut_popover("P", pin_hint_progress, theme)),
                             ),
                     )
                     // --- Settings button (28x28) ---

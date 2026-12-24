@@ -616,8 +616,6 @@ impl RootView {
                 }
             });
 
-        let wm = window_manager.clone();
-        let titlebar_for_events = titlebar.clone();
         let backend_panel = settings_panel.read(cx).backend_panel();
         let _subscriptions = vec![
             cx.subscribe(&sidebar, |this, _, event, cx| {
@@ -753,15 +751,7 @@ impl RootView {
             cx.subscribe(
                 &titlebar,
                 move |this, _, event: &TitlebarEvent, cx| match event {
-                    TitlebarEvent::TogglePin => {
-                        this.pinned = !this.pinned;
-                        let pinned = this.pinned;
-                        wm.update(cx, |wm, cx| wm.set_pinned(pinned, cx));
-                        titlebar_for_events.update(cx, |titlebar, cx| {
-                            titlebar.set_pinned(pinned, cx);
-                        });
-                        cx.notify();
-                    }
+                    TitlebarEvent::TogglePin => this.toggle_window_pin(cx),
                     TitlebarEvent::ToggleEmoji => this.toggle_emoji_panel(cx),
                     TitlebarEvent::OpenSettings => {
                         this.switch_view("settings");
@@ -1542,7 +1532,7 @@ impl Render for RootView {
             .on_key_down(move |ev: &KeyDownEvent, window, cx| {
                 // --- Alt shortcuts for the visible main-window controls ---
                 let k = ev.keystroke.key.as_str();
-                if (matches!(k, "d" | "e" | "h" | "t") || matches!(k.chars().next(), Some('1'..='9')))
+                if (matches!(k, "d" | "e" | "h" | "p" | "t") || matches!(k.chars().next(), Some('1'..='9')))
                     && ev.keystroke.modifiers.alt
                     && root_state.read(cx).settings.alt_shortcuts_enabled
                     && !ev.keystroke.modifiers.control
@@ -1554,6 +1544,8 @@ impl Render for RootView {
                     && match k {
                         "e" => root_this.read(cx).emoji_shortcut_available(cx),
                         "h" => root_this.read(cx).hotkeys_shortcut_available(cx),
+                        "p" => !ev.keystroke.modifiers.platform
+                            && root_this.read(cx).alt_shortcuts_available(cx),
                         "t" => root_this.read(cx).transfer_shortcut_available(cx),
                         _ => root_this.read(cx).alt_shortcuts_available(cx),
                     }
@@ -1572,6 +1564,11 @@ impl Render for RootView {
                         }
                         "t" => {
                             root_this.update(cx, |this, cx| this.toggle_transfer_panel(cx));
+                            cx.stop_propagation();
+                            return;
+                        }
+                        "p" => {
+                            root_this.update(cx, |this, cx| this.toggle_window_pin(cx));
                             cx.stop_propagation();
                             return;
                         }
@@ -3297,6 +3294,16 @@ impl RootView {
             self.emoji_panel.update(cx, |panel, cx| panel.refresh(cx));
         }
         self.mode_focus_pending = true;
+        cx.notify();
+    }
+
+    fn toggle_window_pin(&mut self, cx: &mut Context<Self>) {
+        self.pinned = !self.pinned;
+        let pinned = self.pinned;
+        self.window_manager
+            .update(cx, |wm, cx| wm.set_pinned(pinned, cx));
+        self.titlebar
+            .update(cx, |titlebar, cx| titlebar.set_pinned(pinned, cx));
         cx.notify();
     }
 
