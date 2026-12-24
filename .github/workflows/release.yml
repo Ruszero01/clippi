@@ -147,7 +147,16 @@ jobs:
           echo "MACOSX_DEPLOYMENT_TARGET=12.0" >> $GITHUB_ENV
       - name: Configure NSIS
         if: runner.os == 'Windows'
+        shell: pwsh
         run: |
+          $nsis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          if (-not (Test-Path -LiteralPath $nsis -PathType Leaf)) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          if (-not (Test-Path -LiteralPath $nsis -PathType Leaf)) {
+            throw "NSIS compiler is missing at $nsis"
+          }
           echo "C:\Program Files (x86)\NSIS" >> $env:GITHUB_PATH
       - name: Build artifacts
         run: |

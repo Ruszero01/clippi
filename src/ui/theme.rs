@@ -134,12 +134,13 @@ impl ClippiTheme {
     }
 
     pub fn sync_component_accent(&self, cx: &mut gpui::App) {
-        let global = gpui_component::Theme::global_mut(cx);
-        global.primary = self.accent.into();
-        global.primary_hover = self.accent.into();
-        global.primary_active = self.accent.into();
-        global.selection = self.accent_overlay().into();
-        global.ring = self.accent.into();
+        gpui_component::Theme::update(cx, |global| {
+            global.primary = self.accent.into();
+            global.primary_hover = self.accent.into();
+            global.primary_active = self.accent.into();
+            global.selection = self.accent_overlay().into();
+            global.ring = self.accent.into();
+        });
     }
 
     pub fn from_setting(theme: &str, appearance: Option<WindowAppearance>) -> Self {

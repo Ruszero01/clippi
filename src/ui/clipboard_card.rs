@@ -2459,8 +2459,6 @@ impl RenderOnce for ClipboardCard {
                                         TextView::html(
                                             ("clipboard-card-html", item.content_hash),
                                             html,
-                                            window,
-                                            cx,
                                         )
                                         .style(style)
                                         .selectable(false),
@@ -2484,8 +2482,6 @@ impl RenderOnce for ClipboardCard {
                                         TextView::markdown(
                                             ("clipboard-card-markdown", item.content_hash),
                                             markdown,
-                                            window,
-                                            cx,
                                         )
                                         .style(style)
                                         .selectable(false),
@@ -2922,6 +2918,7 @@ impl RenderOnce for ClipboardCard {
                         .rounded(sc(9.))
                         .bg(pill_bg)
                         .shadow(vec![BoxShadow {
+                            inset: false,
                             color: if is_dark {
                                 rgba(0x00000066)
                             } else {
@@ -2952,6 +2949,7 @@ impl RenderOnce for ClipboardCard {
                     .rounded(sc(9.))
                     .bg(pill_bg)
                     .shadow(vec![BoxShadow {
+                        inset: false,
                         color: if is_dark {
                             rgba(0x00000066)
                         } else {
@@ -2981,6 +2979,7 @@ impl RenderOnce for ClipboardCard {
                         .rounded(sc(9.))
                         .bg(pill_bg)
                         .shadow(vec![BoxShadow {
+                            inset: false,
                             color: if is_dark {
                                 rgba(0x00000066)
                             } else {
@@ -3012,6 +3011,7 @@ impl RenderOnce for ClipboardCard {
                         .rounded(sc(9.))
                         .bg(pill_bg)
                         .shadow(vec![BoxShadow {
+                            inset: false,
                             color: if is_dark {
                                 rgba(0x00000066)
                             } else {
@@ -3051,6 +3051,7 @@ impl RenderOnce for ClipboardCard {
                         .rounded(sc(9.))
                         .bg(pill_bg)
                         .shadow(vec![BoxShadow {
+                            inset: false,
                             color: if is_dark {
                                 rgba(0x00000066)
                             } else {
@@ -3098,6 +3099,7 @@ impl RenderOnce for ClipboardCard {
                         .rounded(sc(9.))
                         .bg(pill_bg)
                         .shadow(vec![BoxShadow {
+                            inset: false,
                             color: if is_dark {
                                 rgba(0x00000066)
                             } else {
@@ -3139,6 +3141,7 @@ impl RenderOnce for ClipboardCard {
                         .rounded(sc(9.))
                         .bg(pill_bg)
                         .shadow(vec![BoxShadow {
+                            inset: false,
                             color: if is_dark {
                                 rgba(0x00000066)
                             } else {
@@ -3168,6 +3171,7 @@ impl RenderOnce for ClipboardCard {
                     .rounded(sc(9.))
                     .bg(pill_bg)
                     .shadow(vec![BoxShadow {
+                        inset: false,
                         color: if is_dark {
                             rgba(0x00000066)
                         } else {

@@ -183,7 +183,9 @@ impl Sidebar {
         if hovered {
             let label = label.to_owned();
             self.tooltip_task = Some(cx.spawn(async move |this, cx| {
-                Timer::after(Duration::from_millis(500)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(500))
+                    .await;
                 let _ = this.update(cx, |sidebar, cx| {
                     if sidebar.tooltip_hover.tag_id == Some(tag_id) {
                         cx.emit(SidebarEvent::Tooltip(Some((label, y))));
@@ -587,6 +589,7 @@ impl Render for Sidebar {
                         .rounded(px(4.))
                         .bg(row_bg_default)
                         .shadow(vec![BoxShadow {
+                            inset: false,
                             color: row_shadow.into(),
                             offset: point(px(0.), px(1.)),
                             blur_radius: px(4.),

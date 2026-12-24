@@ -296,7 +296,7 @@ fn main() {
 
     log::info!("Starting Clippi (GPUI experiment)");
 
-    Application::new().with_assets(ui::assets::PickerAssets).run(|cx: &mut App| {
+    gpui_platform::application().with_assets(ui::assets::PickerAssets).run(|cx: &mut App| {
         cx.on_app_quit(|_| {
             if !crate::services::usage_touch::flush() {
                 log::warn!("Quitting before all usage timestamps could be saved");
@@ -400,7 +400,9 @@ fn main() {
             gpui_component::ThemeMode::Light
         };
         gpui_component::Theme::change(theme_mode, None, cx);
-        gpui_component::Theme::global_mut(cx).background = Hsla::transparent_black();
+        gpui_component::Theme::update(cx, |theme| {
+            theme.background = Hsla::transparent_black();
+        });
 
         // --- Apply the user's font scale + family. Must run after ---
         // --- `Theme::change` (which resets font_size/font_family to defaults). ---
@@ -461,9 +463,9 @@ fn main() {
             ..Default::default()
         };
 
-        cx.open_window(
+        let main_task = cx.open_window(
             window_options,
-            |window, cx| {
+            move |window, cx| {
                 #[cfg(target_os = "windows")]
                 if let Ok(handle) = window.window_handle() {
                     if let RawWindowHandle::Win32(wh) = handle.as_raw() {
@@ -494,7 +496,7 @@ fn main() {
                                 .unwrap_or_else(|| platform::monitor::get_scale_factor(0, 0));
                             let phys_w = (initial_logical_w * scale).round() as i32;
                             let phys_h = (initial_logical_h * scale).round() as i32;
-                            cx.spawn(async move |_cx| {
+                            cx.spawn(async move |cx| {
                                 use windows_sys::Win32::UI::WindowsAndMessaging::{
                                     SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
                                 };
@@ -515,7 +517,7 @@ fn main() {
                                             SWP_NOACTIVATE | SWP_NOSIZE,
                                         );
                                     }
-                                    Timer::after(std::time::Duration::from_millis(1)).await;
+                                    cx.background_executor().timer(std::time::Duration::from_millis(1)).await;
                                 }
 
                                 // Saved dimensions are logical outer-window sizes;
@@ -661,7 +663,7 @@ fn main() {
                 };
                 let quick_state = state.clone();
                 let quick_wm = window_manager.clone();
-                if let Err(err) = cx.open_window(quick_options, move |quick_window, cx| {
+                let quick_task = cx.open_window(quick_options, move |quick_window, cx| {
                     let quick_view = cx.new(|cx| {
                         QuickPasteView::new(quick_state.clone(), quick_window, cx)
                     });
@@ -699,33 +701,40 @@ fn main() {
                     }
 
                     cx.new(|cx| gpui_component::Root::new(quick_view, quick_window, cx))
-                }) {
-                    log::error!("Failed to create quick paste window: {err}");
-                }
-                log::info!("startup: quick window ready at +{}ms", startup_ms());
+                });
 
-                // Defer startup actions until GPUI has completed the first render.
-                // Hotkey registration must happen on every desktop platform after
-                // the input pipeline and native window handle are ready.
-                for action in deferred_startup_actions(silent_start, auto_check) {
-                    let wm = window_manager.clone();
-                    cx.defer(move |cx| match action {
-                        DeferredStartupAction::InitializeHotkey => {
-                            wm.update(cx, |wm, cx| wm.init_hotkey(cx));
-                        }
-                        DeferredStartupAction::ReleaseMemory => {
-                            // Trim the working set at startup in release builds
-                            // (the old low-memory idle behaviour). Debug builds
-                            // skip it: an 826 MB unoptimized binary would fault
-                            // most of itself back in on the first summon, which
-                            // is exactly the "the panel is slow right after
-                            // launch" complaint.
-                            wm.update(cx, |wm, cx| {
-                                wm.release_memory(!cfg!(debug_assertions), cx)
+                let startup_wm = window_manager.clone();
+                cx.spawn(async move |cx| {
+                    if let Err(err) = quick_task.await {
+                        log::error!("Failed to create quick paste window: {err}");
+                    }
+                    log::info!("startup: quick window ready at +{}ms", startup_ms());
+                    cx.update(|cx| {
+                        // Defer startup actions until GPUI has completed the first render.
+                        // Hotkey registration must happen on every desktop platform after
+                        // the input pipeline and native window handle are ready.
+                        for action in deferred_startup_actions(silent_start, auto_check) {
+                            let wm = startup_wm.clone();
+                            cx.defer(move |cx| match action {
+                                DeferredStartupAction::InitializeHotkey => {
+                                    wm.update(cx, |wm, cx| wm.init_hotkey(cx));
+                                }
+                                DeferredStartupAction::ReleaseMemory => {
+                                    // Trim the working set at startup in release builds
+                                    // (the old low-memory idle behaviour). Debug builds
+                                    // skip it: an 826 MB unoptimized binary would fault
+                                    // most of itself back in on the first summon, which
+                                    // is exactly the "the panel is slow right after
+                                    // launch" complaint.
+                                    wm.update(cx, |wm, cx| {
+                                        wm.release_memory(!cfg!(debug_assertions), cx)
+                                    });
+                                }
                             });
                         }
                     });
-                }
+                })
+                .detach();
 
                 // --- Intercept window close — hide to background instead of ---
                 // --- destroying the window. Returns false to prevent GPUI ---
@@ -739,8 +748,11 @@ fn main() {
                 log::info!("startup: main view ready at +{}ms", startup_ms());
                 cx.new(|cx| gpui_component::Root::new(view, window, cx))
             },
-        )
-        .unwrap();
+        );
+        cx.spawn(async move |_| {
+            main_task.await.expect("Failed to create main window");
+        })
+        .detach();
     });
 }
 

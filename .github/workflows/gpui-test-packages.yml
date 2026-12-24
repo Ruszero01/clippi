@@ -1,0 +1,131 @@
+name: GPUI test packages
+
+on:
+  push:
+    branches: [codex/gpui-0.3-upgrade]
+    paths: [.github/workflows/gpui-test-packages.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      # The two Mac packages from the initial run are already complete. A push
+      # to this workflow retries Windows only; a manual run packages all three.
+      matrix:
+        include: ${{ fromJSON(github.event_name == 'push' && '[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","arch":"x64"}]' || '[{"runner":"macos-15","target":"aarch64-apple-darwin","arch":"aarch64"},{"runner":"macos-15-intel","target":"x86_64-apple-darwin","arch":"x86_64"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","arch":"x64"}]') }}
+    runs-on: ${{ matrix.runner }}
+    name: Package ${{ matrix.target }}
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install 1.100.1 --profile minimal --target ${{ matrix.target }}
+      - name: Configure Metal toolchain
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          echo "MACOSX_DEPLOYMENT_TARGET=12.0" >> "$GITHUB_ENV"
+          if ! xcrun metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+      - name: Install and locate NSIS
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $command = Get-Command makensis.exe -ErrorAction SilentlyContinue
+          if (-not $command) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\NSIS\makensis.exe",
+            "$env:ProgramFiles\NSIS\makensis.exe",
+            "$env:ChocolateyInstall\bin\makensis.exe"
+          )
+          if ($command) { $candidates += $command.Source }
+          $nsis = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $nsis) { throw "NSIS compiler is unavailable" }
+          & $nsis /VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "NSIS_EXE=$nsis" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Build optimized test application
+        run: cargo +1.100.1 build --locked --profile dist --target ${{ matrix.target }}
+      - name: Package Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $metadata = cargo +1.100.1 metadata --no-deps --format-version=1 | ConvertFrom-Json
+          $version = ($metadata.packages | Where-Object name -eq clippi).version
+          $testVersion = "$version-gpui-0.3.0-test"
+          $staging = Join-Path $PWD 'target/nsis-test-staging'
+          New-Item -ItemType Directory -Force $staging, 'target/test-packages' | Out-Null
+          Copy-Item 'target/${{ matrix.target }}/dist/clippi.exe' $staging
+          Copy-Item 'assets/LOGO_notext.ico' (Join-Path $staging 'app.ico')
+          Copy-Item LICENSE (Join-Path $staging 'LICENSE.txt')
+          & $env:NSIS_EXE /INPUTCHARSET UTF8 "/DVERSION=$testVersion" "/DSTAGING=$staging" installer.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item (Join-Path $staging "Clippi_${testVersion}_x64-setup.exe") 'target/test-packages/'
+      - name: Package macOS DMG
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          VERSION="$(cargo metadata --no-deps --format-version=1 | jq -r '.packages[] | select(.name == "clippi") | .version')"
+          TEST_VERSION="${VERSION}-gpui-0.3.0-test"
+          APP_DIR="target/Clippi GPUI Test.app"
+          mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources" target/test-packages target/dmg-test-staging
+          cp "target/${{ matrix.target }}/dist/clippi" "$APP_DIR/Contents/MacOS/clippi"
+          cp assets/LOGO_notext.icns "$APP_DIR/Contents/Resources/clippi.icns"
+          cat > "$APP_DIR/Contents/Info.plist" << PLISTEOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple Computer//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+              <key>CFBundleDevelopmentRegion</key><string>English</string>
+              <key>CFBundleDisplayName</key><string>Clippi GPUI Test</string>
+              <key>CFBundleExecutable</key><string>clippi</string>
+              <key>CFBundleIconFile</key><string>clippi</string>
+              <key>CFBundleIdentifier</key><string>com.clippi.app</string>
+              <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+              <key>CFBundleName</key><string>Clippi GPUI Test</string>
+              <key>CFBundlePackageType</key><string>APPL</string>
+              <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+              <key>CFBundleVersion</key><string>${VERSION}</string>
+              <key>LSMinimumSystemVersion</key><string>12.0</string>
+              <key>NSHighResolutionCapable</key><true/>
+              <key>NSDesktopFolderUsageDescription</key><string>Clippi reads and writes only the desktop folder you choose for database storage or local-folder sync.</string>
+              <key>NSDocumentsFolderUsageDescription</key><string>Clippi reads and writes only the documents folder you choose for database storage or local-folder sync.</string>
+              <key>NSDownloadsFolderUsageDescription</key><string>Clippi reads and writes only the downloads folder you choose for database storage or local-folder sync.</string>
+              <key>NSNetworkVolumesUsageDescription</key><string>Clippi reads and writes only the network folder you choose for local-folder sync.</string>
+              <key>NSRemovableVolumesUsageDescription</key><string>Clippi reads and writes only the removable drive folder you choose for local-folder sync.</string>
+          </dict></plist>
+          PLISTEOF
+          plutil -lint "$APP_DIR/Contents/Info.plist"
+          codesign --deep --force --sign - --requirements '=designated => identifier "com.clippi.app"' "$APP_DIR"
+          codesign --verify --deep --strict "$APP_DIR"
+          cp -R "$APP_DIR" target/dmg-test-staging/
+          ln -s /Applications target/dmg-test-staging/Applications
+          hdiutil create -volname 'Clippi GPUI Test' -srcfolder target/dmg-test-staging -ov -format UDZO -fs HFS+ "target/test-packages/Clippi_${TEST_VERSION}_${{ matrix.arch }}.dmg"
+      - name: Checksums
+        shell: bash
+        run: |
+          cd target/test-packages
+          for file in *; do
+            if command -v sha256sum >/dev/null; then
+              sha256sum "$file" > "$file.sha256"
+            else
+              shasum -a 256 "$file" > "$file.sha256"
+            fi
+          done
+      - name: Upload test packages
+        uses: actions/upload-artifact@v6
+        with:
+          name: clippi-gpui-test-${{ matrix.target }}
+          path: target/test-packages/*
+          if-no-files-found: error
+          retention-days: 14

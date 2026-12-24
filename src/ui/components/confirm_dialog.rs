@@ -273,7 +273,7 @@ impl ConfirmDialog {
         };
 
         if let Some(ref handle) = focus_handle {
-            handle.focus(window);
+            handle.focus(window, cx);
         }
 
         crate::ui::components::modal_overlay::modal_overlay()

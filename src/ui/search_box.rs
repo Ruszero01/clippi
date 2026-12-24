@@ -35,7 +35,11 @@ const NEW_ITEM_LABEL_WIDTH: f32 = 58.0;
 const NEW_ITEM_EXPAND_MS: u64 = 240;
 
 fn primary_modifier_pressed(modifiers: Modifiers) -> bool {
-    modifiers.secondary()
+    if cfg!(target_os = "macos") {
+        modifiers.platform
+    } else {
+        modifiers.control
+    }
 }
 
 /// Linear blend between two colors; `t` is clamped to 0..=1.
@@ -107,35 +111,22 @@ impl SearchBox {
             let list_for_input = list_for_input.clone();
             cx.spawn(async move |_this, cx| {
                 // Trailing-edge debounce: wait for the input to stabilize.
-                Timer::after(Duration::from_millis(SEARCH_DEBOUNCE_MS)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(SEARCH_DEBOUNCE_MS))
+                    .await;
                 if generation.load(Ordering::SeqCst) != my_generation {
                     return; // superseded by a newer keystroke
                 }
-                let items = match state_for_input.update(cx, |state, _cx| {
+                let items = state_for_input.update(cx, |state, _cx| {
                     state.set_keyword(&keyword);
                     state.visible_items()
-                }) {
-                    Ok(items) => items,
-                    // GPUI reports a nested `update` while its app borrow is
-                    // held as "already borrowed" and drops the work. Losing a
-                    // keyword update silently would leave the list showing the
-                    // previous query with nothing in the log to explain it.
-                    Err(error) => {
-                        log::warn!(
-                            "search: dropped keyword update for {:?}: {error:#}",
-                            keyword
-                        );
-                        return;
-                    }
-                };
-                if let Err(error) = list_for_input.update(cx, |list, cx| {
+                });
+                list_for_input.update(cx, |list, cx| {
                     list.set_items(items, cx);
                     // Typing a keyword is an explicit reorder intent: when
                     // favorites-first applies, follow the reorder to the top.
                     list.select_and_scroll_to_top_if_favorites_first(cx);
-                }) {
-                    log::warn!("search: could not apply results for {keyword:?}: {error:#}");
-                }
+                });
             })
             .detach();
         })];
@@ -173,7 +164,7 @@ impl SearchBox {
         if let Some(picker) = &self.picker {
             picker.update(cx, |picker, cx| picker.focus(window, cx));
         } else {
-            self.input.focus_handle(cx).focus(window);
+            self.input.focus_handle(cx).focus(window, cx);
         }
     }
 
@@ -327,7 +318,7 @@ impl Render for SearchBox {
                                             let plain =
                                                 app_state.read(cx).settings.copy_as_plain_text;
                                             list.update(cx, |list, cx| {
-                                                list.focus(window);
+                                                list.focus(window, cx);
                                                 list.action_paste(plain, cx);
                                             });
                                             cx.stop_propagation();
@@ -335,7 +326,7 @@ impl Render for SearchBox {
                                         // Shift+Enter — paste as plain text
                                         (false, true, "enter") => {
                                             list.update(cx, |list, cx| {
-                                                list.focus(window);
+                                                list.focus(window, cx);
                                                 list.action_paste(true, cx);
                                             });
                                             cx.stop_propagation();
@@ -345,7 +336,7 @@ impl Render for SearchBox {
                                         // lives inside the list's unified action method.
                                         (true, false, "enter") => {
                                             list.update(cx, |list, cx| {
-                                                list.focus(window);
+                                                list.focus(window, cx);
                                                 list.action_paste_bitmap_or_default(cx);
                                             });
                                             cx.stop_propagation();
@@ -353,7 +344,7 @@ impl Render for SearchBox {
                                         // Ctrl+D — toggle favorite
                                         (true, false, "d") => {
                                             list.update(cx, |list, cx| {
-                                                list.focus(window);
+                                                list.focus(window, cx);
                                                 list.action_toggle_favorite(cx);
                                             });
                                             cx.stop_propagation();
@@ -361,7 +352,7 @@ impl Render for SearchBox {
                                         // Ctrl+E — edit
                                         (true, false, "e") => {
                                             list.update(cx, |list, cx| {
-                                                list.focus(window);
+                                                list.focus(window, cx);
                                                 list.action_edit(cx);
                                             });
                                             cx.stop_propagation();
@@ -369,7 +360,7 @@ impl Render for SearchBox {
                                         // Ctrl+T — tag picker
                                         (true, false, "t") => {
                                             list.update(cx, |list, cx| {
-                                                list.focus(window);
+                                                list.focus(window, cx);
                                                 list.action_show_tag_picker(cx);
                                             });
                                             cx.stop_propagation();
@@ -377,7 +368,7 @@ impl Render for SearchBox {
                                         // F2 — edit note
                                         (false, false, "f2") => {
                                             list.update(cx, |list, cx| {
-                                                list.focus(window);
+                                                list.focus(window, cx);
                                                 list.action_edit_note(window, cx);
                                             });
                                             cx.stop_propagation();
@@ -385,7 +376,7 @@ impl Render for SearchBox {
                                         // Delete — delete item(s)
                                         (false, false, "delete") => {
                                             list.update(cx, |list, cx| {
-                                                list.focus(window);
+                                                list.focus(window, cx);
                                                 list.action_delete(cx);
                                             });
                                             cx.stop_propagation();

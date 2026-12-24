@@ -82,11 +82,10 @@ static SYSTEM_FAMILY: OnceLock<SharedString> = OnceLock::new();
 /// carries a *GDI* family name. Fonts that publish a typographic family register
 /// with DirectWrite under that family instead — the MiSans build that many
 /// Chinese users install reports the GDI name "MiSans Normal" while DirectWrite
-/// only knows "MiSans" — so gpui matches zero faces, unwraps the resulting `None`
-/// in `select_font`, and the process dies before drawing a single frame. Asking
-/// DirectWrite whether the name resolves lets us keep the sentinel where it works
-/// (every stock machine, so no one's font choice changes) and pin a family that
-/// exists where it does not.
+/// only knows "MiSans". GPUI 0.2.2 panicked in `select_font` in this case.
+/// GPUI 0.3.0 has a shared fallback stack, but still reads the shell font name.
+/// Keep resolving it explicitly until the affected Windows configurations have
+/// been tested with the new text system.
 #[cfg(target_os = "windows")]
 fn resolve_system_family() -> SharedString {
     let shell_font = crate::platform::system_font::shell_ui_font_name();
@@ -117,9 +116,8 @@ pub fn system_family() -> SharedString {
 
 /// Can gpui resolve this family?
 ///
-/// gpui's Windows text system logs its fallback and then unwraps it, so a name
-/// DirectWrite does not know is fatal at the first frame that draws text —
-/// including one restored from a config written when the font was installed.
+/// Keep saved font names resolvable before passing them to GPUI, including
+/// configurations saved when a font was installed and later removed.
 #[cfg(target_os = "windows")]
 fn family_is_usable(name: &str) -> bool {
     crate::platform::system_font::family_is_registered(name)
@@ -222,9 +220,10 @@ pub fn apply_to_global_theme(cx: &mut App) {
     } else {
         current.to_string().into()
     };
-    let theme = gpui_component::Theme::global_mut(cx);
-    theme.font_size = rem_base();
-    theme.font_family = resolved;
+    gpui_component::Theme::update(cx, |theme| {
+        theme.font_size = rem_base();
+        theme.font_family = resolved;
+    });
 }
 
 /// Keep the window rem size current. gpui-component's `Root` also does this on
@@ -237,14 +236,10 @@ pub fn sync_window_rem_size(window: &mut Window) {
 /// The system's installed font family names, de-duplicated and sorted, for the
 /// font picker.
 ///
-/// gpui appends two kinds of name that are *not* installed fonts: its
-/// `.SystemUIFont` sentinel and the members of its internal fallback stack
-/// (`.ZedMono`, `.ZedSans`, `Helvetica`, `Ubuntu`, …), which it adds to
-/// `all_font_names` wholesale. Handing any unresolvable one to gpui kills the
-/// process on Windows — `select_font` unwraps its own fallback — and a picker
-/// row previewed in a typeface the machine does not have is a lie anyway, so the
-/// list keeps only families DirectWrite actually resolves. The picker's own
-/// labelled "system default" row covers the sentinel.
+/// GPUI 0.2.2 also returned internal fallback names from `all_font_names`.
+/// GPUI 0.3.0 enumerates platform fonts directly. Retain the DirectWrite filter
+/// so each preview still represents an installed family and the previous
+/// Windows crash guard remains in place. The system-default row is separate.
 pub fn available_families(cx: &App) -> Vec<String> {
     let mut names: Vec<String> = cx
         .text_system()

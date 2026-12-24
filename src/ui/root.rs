@@ -148,7 +148,9 @@ impl RootView {
         );
         // --- Must restore transparent background after Theme::change ---
         // --- resets it — otherwise the window loses transparency. ---
-        gpui_component::Theme::global_mut(cx).background = Hsla::transparent_black();
+        gpui_component::Theme::update(cx, |theme| {
+            theme.background = Hsla::transparent_black();
+        });
         // --- Theme::change also resets font_size/font_family to ---
         // --- defaults; re-push the user's font scale and family. ---
         super::font::apply_to_global_theme(cx);
@@ -207,7 +209,7 @@ impl RootView {
                 window_manager.clone(),
             )
         });
-        list_view.update(cx, |list, _cx| list.focus(window));
+        list_view.update(cx, |list, cx| list.focus(window, cx));
         let titlebar = cx.new(|_cx| Titlebar::new(state.clone(), list_view.clone(), theme.clone()));
         let search_box = cx
             .new(|cx| SearchBox::new(state.clone(), list_view.clone(), theme.clone(), window, cx));
@@ -1384,7 +1386,7 @@ impl Render for RootView {
                     bar.focus(window, cx);
                 });
             } else {
-                self.list_view.update(cx, |list, _cx| list.focus(window));
+                self.list_view.update(cx, |list, cx| list.focus(window, cx));
             }
         }
 
@@ -1427,9 +1429,9 @@ impl Render for RootView {
                         self.toast_generation = self.toast_generation.wrapping_add(1);
                         self._toast_timer =
                             Some(cx.spawn(async move |weak_self: WeakEntity<RootView>, cx| {
-                                Timer::after(dur).await;
+                                cx.background_executor().timer(dur).await;
                                 if let Some(this) = weak_self.upgrade() {
-                                    let _ = this.update(cx, |root, root_cx| {
+                                    this.update(cx, |root, root_cx| {
                                         // --- Start exit animation — same generation so the ---
                                         // --- transition smoothly reverses from its current value. ---
                                         root.toast_dismissing = true;
@@ -1437,10 +1439,11 @@ impl Render for RootView {
                                     });
                                     // --- Cleanup after the exit transition finishes, plus a ---
                                     // --- small grace period so the visual zero point is stable. ---
-                                    Timer::after(TOAST_ANIM_DURATION + Duration::from_millis(60))
+                                    cx.background_executor()
+                                        .timer(TOAST_ANIM_DURATION + Duration::from_millis(60))
                                         .await;
                                     if let Some(this) = weak_self.upgrade() {
-                                        let _ = this.update(cx, |root, root_cx| {
+                                        this.update(cx, |root, root_cx| {
                                             root.state.update(root_cx, |s, _cx| s.clear_toast());
                                             root.toast_dismissing = false;
                                             root.toast_actions = None;
@@ -1645,7 +1648,7 @@ impl Render for RootView {
                             this.switch_view("clipboard");
                             cx.notify();
                         });
-                        root_list.update(cx, |list, _cx| list.focus(window));
+                        root_list.update(cx, |list, cx| list.focus(window, cx));
                     }
                     cx.stop_propagation();
                 } else if is_edit {
@@ -1662,7 +1665,7 @@ impl Render for RootView {
                         });
                     } else {
                         // Panels were dismissed by ESC — return focus to the list
-                        root_list.update(cx, |list, _cx| list.focus(window));
+                        root_list.update(cx, |list, cx| list.focus(window, cx));
                     }
                     cx.stop_propagation();
                 }
@@ -1876,7 +1879,7 @@ impl Render for RootView {
                                 l.update(cx, |lst, cx| lst.dismiss_context_menu(cx));
                             }
                         })
-                        .on_scroll_wheel({
+                        .on_scroll({
                             let l = list.clone();
                             move |_ev, _window, cx| {
                                 l.update(cx, |lst, cx| lst.dismiss_context_menu(cx));
@@ -3350,13 +3353,13 @@ impl RootView {
                 if self.state.read(cx).settings.auto_focus_search {
                     self.search_box.update(cx, |bar, cx| bar.focus(window, cx));
                 } else {
-                    self.list_view.update(cx, |list, _cx| list.focus(window));
+                    self.list_view.update(cx, |list, cx| list.focus(window, cx));
                 }
             }
             "emoji" => self
                 .emoji_panel
                 .update(cx, |panel, cx| panel.focus(window, cx)),
-            _ => self.focus_handle.focus(window),
+            _ => self.focus_handle.focus(window, cx),
         }
     }
 

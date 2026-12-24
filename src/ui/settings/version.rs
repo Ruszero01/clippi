@@ -14,7 +14,7 @@ use super::SettingsPanel;
 impl SettingsPanel {
     pub fn render_version_tab(
         &mut self,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = &self.theme;
@@ -190,7 +190,7 @@ impl SettingsPanel {
             })
             .into_any_element()];
         if show_release_notes {
-            let mut build_notes = |el: Div| {
+            let build_notes = |el: Div| {
                 let notes = update_available
                     .as_ref()
                     .map(|i| i.release_notes.clone())
@@ -239,7 +239,7 @@ impl SettingsPanel {
                                 .text_size(fs(11.))
                                 .text_color(text_2)
                                 .child(
-                                    TextView::markdown("version-release-notes", notes, window, cx)
+                                    TextView::markdown("version-release-notes", notes)
                                         .style(style)
                                         .selectable(false),
                                 )
