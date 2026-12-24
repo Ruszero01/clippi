@@ -21,8 +21,8 @@ use windows_sys::Win32::{
         GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, HTCLIENT,
         HWND_TOPMOST, MA_NOACTIVATE, PA_NOACTIVATE, SWP_FRAMECHANGED, SWP_HIDEWINDOW,
         SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-        WM_DISPLAYCHANGE, WM_MOUSEACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
-        WM_POINTERACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_THICKFRAME,
+        WM_MOUSEACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_POINTERACTIVATE,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_THICKFRAME,
     },
 };
 
@@ -149,10 +149,6 @@ unsafe extern "system" fn window_proc(
         // Preserve the input message so buttons and search still receive clicks.
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
         WM_POINTERACTIVATE => PA_NOACTIVATE as LRESULT,
-        // GPUI 0.2.2 restored disconnected-monitor windows with an activating
-        // ShowWindow(SW_SHOWNORMAL). GPUI 0.3.0 removes that call. Keep the
-        // interception and WindowManager migration until hotplug is tested.
-        WM_DISPLAYCHANGE => 0,
         WM_NCDESTROY => {
             // SAFETY: remove only our subclass and forward final destruction.
             unsafe {
@@ -172,7 +168,8 @@ mod tests {
     use windows_sys::Win32::UI::Shell::GetWindowSubclass;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, GetForegroundWindow, GetGUIThreadInfo,
-        GetWindowThreadProcessId, IsWindowVisible, SendMessageW, GUITHREADINFO, WS_POPUP,
+        GetWindowThreadProcessId, IsWindowVisible, SendMessageW, GUITHREADINFO, WM_DISPLAYCHANGE,
+        WS_POPUP,
     };
 
     struct TestWindow(HWND);
@@ -224,10 +221,33 @@ mod tests {
         }
     }
 
+    const DISPLAY_CHANGE_HANDLED: LRESULT = 1;
+
+    unsafe extern "system" fn display_change_handler(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        _id: usize,
+        _data: usize,
+    ) -> LRESULT {
+        if message == WM_DISPLAYCHANGE {
+            return DISPLAY_CHANGE_HANDLED;
+        }
+        // SAFETY: forward the original message along this window's subclass chain.
+        unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+    }
+
     #[test]
     fn repeated_show_hide_and_pointer_activation_preserve_input_owner() {
         let owner = TestWindow::new(std::ptr::null_mut());
         let popup = TestWindow::new(owner.0);
+        // SAFETY: install the test handler on this thread's live window before
+        // the input policy so it receives messages forwarded by that policy.
+        assert_ne!(
+            unsafe { SetWindowSubclass(popup.0, Some(display_change_handler), 0, 0) },
+            0
+        );
         install(popup.0 as isize).expect("install non-activating policy");
         let before = input_snapshot();
         let mut data = 0;
@@ -269,9 +289,13 @@ mod tests {
             assert_eq!(input_snapshot(), before, "pointer changed input ownership");
             assert!(hide(popup.0 as isize));
             assert_eq!(input_snapshot(), before, "hide changed input ownership");
-            // A display notification must not let GPUI resurrect a hidden popup.
+            // GPUI needs the display notification to update its display state.
             unsafe {
-                assert_eq!(SendMessageW(popup.0, WM_DISPLAYCHANGE, 32, 0), 0);
+                assert_eq!(
+                    SendMessageW(popup.0, WM_DISPLAYCHANGE, 32, 0),
+                    DISPLAY_CHANGE_HANDLED,
+                    "input policy swallowed the display notification"
+                );
                 assert_eq!(IsWindowVisible(popup.0), 0);
             }
             assert_eq!(
