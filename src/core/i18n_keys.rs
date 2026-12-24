@@ -83,6 +83,7 @@ define_i18n! {
     VersionUpToDate:        ("已是最新版本", "You're up to date"),
     VersionFound:           ("发现新版本", "New version available"),
     VersionReleaseNotes:    ("更新内容", "Release notes"),
+    VersionCurrentReleaseNotes: ("当前版本更新内容", "Current version release notes"),
     VersionDownload:        ("下载更新", "Download update"),
     VersionDownloading:     ("正在下载 {0}%...", "Downloading {0}%..."),
     VersionVerifying:       ("正在验证...", "Verifying..."),

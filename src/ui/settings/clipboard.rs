@@ -685,6 +685,7 @@ impl SettingsPanel {
                     .filter(|kind| selected.iter().any(|value| value == kind))
                     .count();
                 self.setting_row_opener(
+                    "settings-privacy-types",
                     I18nKey::PrivacyTypes.text(),
                     &I18nKey::PrivacyTypesDesc.fmt(&[&count.to_string()]),
                     move |_window, cx| {
@@ -725,6 +726,7 @@ impl SettingsPanel {
                 let count = self.state.read(cx).settings.clipboard_app_blacklist.len();
                 let desc = I18nKey::ClipboardAppBlacklistCount.fmt(&[&count.to_string()]);
                 self.setting_row_opener(
+                    "settings-clipboard-blacklist",
                     I18nKey::ClipboardAppBlacklistTitle.text(),
                     &desc,
                     move |_window, cx| {

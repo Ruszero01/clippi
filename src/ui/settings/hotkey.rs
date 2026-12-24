@@ -1054,6 +1054,7 @@ impl SettingsPanel {
                     .count();
                 let desc = I18nKey::LatestHotkeysConfigured.fmt(&[&configured.to_string()]);
                 self.setting_row_opener(
+                    "settings-latest-hotkeys",
                     I18nKey::LatestHotkeysTitle.text(),
                     &desc,
                     move |_window, cx| {
@@ -1072,6 +1073,7 @@ impl SettingsPanel {
                 let count = blacklist.len();
                 let desc = I18nKey::ClipboardAppBlacklistCount.fmt(&[&count.to_string()]);
                 self.setting_row_opener(
+                    "settings-hotkey-blacklist",
                     I18nKey::HotkeyBlacklist.text(),
                     &desc,
                     move |_window, cx| {
@@ -1090,6 +1092,7 @@ impl SettingsPanel {
                 let desc = I18nKey::ClipboardAppBlacklistCount.fmt(&[&count.to_string()]);
                 let this_click = this.clone();
                 root.child(self.setting_row_opener(
+                    "settings-paste-shortcuts",
                     I18nKey::HotkeyPasteShortcut.text(),
                     &desc,
                     move |_window, cx| {

@@ -11,6 +11,8 @@ use crate::services::update::UpdatePhase;
 
 use super::SettingsPanel;
 
+const CURRENT_RELEASE_NOTES: &str = include_str!(concat!(env!("OUT_DIR"), "/release-notes.md"));
+
 impl SettingsPanel {
     pub fn render_version_tab(
         &mut self,
@@ -34,18 +36,29 @@ impl SettingsPanel {
 
         let (status_text, btn_label, btn_disabled, mut on_click) =
             button_state(&phase, &update_available, &wm);
-        let show_release_notes = update_available.is_some()
-            && phase != UpdatePhase::Idle
-            && phase != UpdatePhase::Checking
-            && phase != UpdatePhase::UpToDate;
+        let update_notes = update_available
+            .as_ref()
+            .filter(|_| {
+                !matches!(
+                    phase,
+                    UpdatePhase::Idle | UpdatePhase::Checking | UpdatePhase::UpToDate
+                )
+            })
+            .filter(|update| !update.release_notes.trim().is_empty());
+        let (notes_version, notes_title, notes) = match update_notes {
+            Some(update) => (
+                update.latest_version.as_str(),
+                I18nKey::VersionReleaseNotes,
+                update.release_notes.as_str(),
+            ),
+            None => (
+                current_version,
+                I18nKey::VersionCurrentReleaseNotes,
+                CURRENT_RELEASE_NOTES,
+            ),
+        };
 
-        // Fill the tab so the page itself never scrolls: with the bottom bar in
-        // place the content area is shorter, and an unbounded page plus the
-        // notes' own scrollbar would give two scrollbars.
-        let mut container = div().flex().flex_col().gap(px(14.)).pt(px(8.)).h_full();
-
-        // --- Updates (release notes appear in the same card when present) ---
-        let mut update_rows: Vec<AnyElement> = vec![div()
+        let update_row = div()
             .relative()
             .flex_shrink_0()
             .px(px(10.))
@@ -188,75 +201,74 @@ impl SettingsPanel {
                     divider,
                 ))
             })
-            .into_any_element()];
-        if show_release_notes {
-            let build_notes = |el: Div| {
-                let notes = update_available
-                    .as_ref()
-                    .map(|i| i.release_notes.clone())
-                    .unwrap_or_default();
-                if notes.is_empty() {
-                    return el;
-                }
-                el.flex_1().min_h(px(0.)).flex().flex_col().child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            // Title inside the box
-                            div()
-                                .px(px(10.))
-                                .pt(px(8.))
-                                .pb(px(4.))
-                                .border_b(px(1.))
-                                .border_color(divider)
-                                .child(
-                                    div()
-                                        .text_size(fs(11.))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(text_1)
-                                        .child(I18nKey::VersionReleaseNotes.text()),
-                                ),
-                        )
-                        .child({
-                            let style = TextViewStyle::default()
-                                .paragraph_gap(rems(0.2))
-                                .heading_font_size(|level, base| {
-                                    // Scale headings down to fit the compact settings UI.
-                                    let sizes =
-                                        [px(12.), px(11.5), px(11.), px(10.5), px(10.), px(10.)];
-                                    sizes
-                                        .get(level.saturating_sub(1) as usize)
-                                        .copied()
-                                        .unwrap_or(base)
-                                });
-                            div()
-                                .flex_1()
-                                .min_h(px(0.))
-                                .px(px(10.))
-                                .py(px(6.))
-                                .overflow_y_scrollbar()
-                                .text_size(fs(11.))
-                                .text_color(text_2)
-                                .child(
-                                    TextView::markdown("version-release-notes", notes)
-                                        .style(style)
-                                        .selectable(false),
-                                )
-                        }),
-                )
-            };
-            update_rows.push(build_notes(div()).into_any_element());
-        }
-        container = container.child(if show_release_notes {
-            self.settings_group_fill(I18nKey::GroupUpdate.text(), update_rows)
-                .into_any_element()
-        } else {
-            self.settings_group(I18nKey::GroupUpdate.text(), update_rows)
-                .into_any_element()
-        });
+            .into_any_element();
 
-        container
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .gap(px(10.))
+            .pt(px(8.))
+            .pb(px(8.))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .child(self.settings_group(I18nKey::GroupUpdate.text(), vec![update_row])),
+            )
+            .when(!notes.is_empty(), |tab| {
+                let style = TextViewStyle::default()
+                    .paragraph_gap(rems(0.2))
+                    .heading_font_size(|level, base| {
+                        let sizes = [px(12.), px(11.5), px(11.), px(10.5), px(10.), px(10.)];
+                        sizes
+                            .get(level.saturating_sub(1) as usize)
+                            .copied()
+                            .unwrap_or(base)
+                    });
+                let notes_card = div()
+                    .id(SharedString::from(format!(
+                        "version-release-notes-{notes_version}"
+                    )))
+                    .flex_1()
+                    .min_h(px(0.))
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .px(px(10.))
+                            .pt(px(8.))
+                            .pb(px(4.))
+                            .border_b(px(1.))
+                            .border_color(divider)
+                            .text_size(fs(11.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(text_1)
+                            .child(notes_title.text()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h(px(0.))
+                            .px(px(10.))
+                            .py(px(6.))
+                            .overflow_y_scrollbar()
+                            .text_size(fs(11.))
+                            .text_color(text_2)
+                            .child(
+                                TextView::markdown("version-release-notes", notes.to_owned())
+                                    .style(style)
+                                    .selectable(false),
+                            ),
+                    );
+                tab.child(
+                    self.settings_group_fill(
+                        notes_title.text(),
+                        vec![notes_card.into_any_element()],
+                    ),
+                )
+            })
     }
 }
 

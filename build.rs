@@ -14,6 +14,7 @@ fn main() {
         }
     }
     embed_build_identity();
+    embed_release_notes();
 
     #[cfg(target_os = "windows")]
     {
@@ -35,6 +36,45 @@ fn main() {
             .flag("-fobjc-arc")
             .compile("ocr_helper");
     }
+}
+
+/// Package just this version's changelog so the settings page works offline.
+fn embed_release_notes() {
+    println!("cargo:rerun-if-changed=RELEASES.md");
+    let changelog = std::fs::read_to_string("RELEASES.md").expect("read RELEASES.md");
+    let version = std::env::var("CARGO_PKG_VERSION").expect("Cargo package version");
+    let find_notes = |version: &str| {
+        let mut lines = changelog.trim_start_matches('\u{feff}').lines();
+        lines.find(|line| {
+            let mut words = line.split_whitespace();
+            words.next() == Some("#")
+                && words.next() == Some("Version")
+                && words
+                    .next()
+                    .is_some_and(|value| value.trim_start_matches('v') == version)
+        })?;
+        Some(
+            lines
+                .take_while(|line| {
+                    let line = line.trim();
+                    line != "---" && !line.starts_with("# Version ")
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+                .trim()
+                .to_owned(),
+        )
+    };
+    let notes = find_notes(&version)
+        .or_else(|| {
+            version
+                .split_once('-')
+                .and_then(|(base, _)| find_notes(base))
+        })
+        .unwrap_or_default();
+    let out_dir =
+        std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo output directory"));
+    std::fs::write(out_dir.join("release-notes.md"), notes).expect("write embedded release notes");
 }
 
 /// Embed the source tree identity and compile time into the binary.

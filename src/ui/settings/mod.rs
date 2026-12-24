@@ -684,8 +684,10 @@ impl Render for SettingsPanel {
                                 div()
                                     .id("settings-scroll-area")
                                     .size_full()
-                                    .overflow_y_scroll()
-                                    .track_scroll(&self.scroll_handle)
+                                    .when(active == 5, |el| el.flex().flex_col().overflow_hidden())
+                                    .when(active != 5, |el| {
+                                        el.overflow_y_scroll().track_scroll(&self.scroll_handle)
+                                    })
                                     .child(
                                         div()
                                             .w_full()
@@ -694,6 +696,7 @@ impl Render for SettingsPanel {
                                             .px(px(8.))
                                             .opacity(tab_opacity)
                                             .mt(px(tab_offset))
+                                            .when(active == 5, |el| el.flex_1().min_h(px(0.)))
                                             .when(active != 5, |el| el.pb(px(56.)))
                                             .child(match active {
                                                 0 => self
@@ -718,7 +721,7 @@ impl Render for SettingsPanel {
                                             }),
                                     ),
                             )
-                            .child(
+                            .when(active != 5, |content| content.child(
                                 div()
                                     .absolute()
                                     .top(px(4.))
@@ -729,7 +732,7 @@ impl Render for SettingsPanel {
                                         Scrollbar::vertical(&self.scroll_handle)
                                             .mode(ScrollbarMode::Scrolling),
                                     ),
-                            ),
+                            )),
                     ),
             )
     }
@@ -892,6 +895,7 @@ impl SettingsPanel {
     /// blacklist / shortcut / latest-hotkey entries so they share one shape.
     pub(crate) fn setting_row_opener(
         &self,
+        id: &'static str,
         label: &str,
         desc: &str,
         on_click: impl Fn(&mut Window, &mut App) + 'static,
@@ -901,6 +905,7 @@ impl SettingsPanel {
         let hover_bg = theme.titlebar_bg;
         let on_click = Rc::new(on_click);
         self.row_shell()
+            .id(id)
             .cursor(CursorStyle::PointingHand)
             .hover(move |style| style.bg(hover_bg))
             .on_mouse_down(MouseButton::Left, move |_ev, window, cx| {
