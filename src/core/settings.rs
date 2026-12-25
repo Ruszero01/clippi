@@ -1008,6 +1008,13 @@ fn run_schtasks(args: &[&str]) -> Result<std::process::Output, String> {
         .map_err(|e| format!("schtasks {args:?}: {e}"))
 }
 
+/// Delay before the elevated logon task launches Clippi so Explorer's system
+/// tray (`Shell_TrayWnd`) and DWM have settled after logon.
+#[cfg(target_os = "windows")]
+const AUTOSTART_TASK_DELAY_SCHTASKS: &str = "0000:15";
+#[cfg(target_os = "windows")]
+const AUTOSTART_TASK_DELAY_ISO: &str = "PT15S";
+
 /// Register (or replace) the logon task that starts this executable elevated.
 ///
 /// Verified against the live Task Scheduler: an `ONLOGON` (and `ONSTART`) task
@@ -1015,6 +1022,11 @@ fn run_schtasks(args: &[&str]) -> Result<std::process::Output, String> {
 /// "Access is denied" even without `/RL HIGHEST` — while a plain `DAILY` task is
 /// allowed. The call therefore only succeeds for the elevated builds that need
 /// it, and the caller falls back to the `Run` value otherwise.
+///
+/// After `schtasks /Create` populates the current user's principal SID, the
+/// task XML is queried and re-imported with `DisallowStartIfOnBatteries=false`,
+/// `StopIfGoingOnBatteries=false`, `Delay=PT15S`, and `WorkingDirectory` set to
+/// the executable's parent directory.
 #[cfg(target_os = "windows")]
 fn create_auto_start_task(exe_path: &Path) -> Result<(), String> {
     let target = format!("\"{}\"", exe_path.display());
@@ -1030,27 +1042,150 @@ fn create_auto_start_task(exe_path: &Path) -> Result<(), String> {
         "/RL",
         "HIGHEST",
         "/IT",
+        "/DELAY",
+        AUTOSTART_TASK_DELAY_SCHTASKS,
     ])?;
-    if output.status.success() {
-        return Ok(());
+    if !output.status.success() {
+        return Err(format!("schtasks /Create: {}", schtasks_message(&output)));
     }
-    Err(format!("schtasks /Create: {}", schtasks_message(&output)))
+
+    if let Some(xml) = logon_task_xml() {
+        let patched = patch_auto_start_task_xml(&xml, exe_path.parent());
+        if let Err(err) = import_auto_start_task_xml(&patched) {
+            log::warn!("Failed to apply battery/working-dir settings to logon task: {err}");
+        }
+    }
+    Ok(())
+}
+
+/// Re-import a patched Task Scheduler XML definition via a temporary UTF-16LE
+/// file with BOM (`schtasks /Create /XML` expects UTF-16LE when declared).
+#[cfg(target_os = "windows")]
+fn import_auto_start_task_xml(xml: &str) -> Result<(), String> {
+    let temp_path = std::env::temp_dir().join(format!(
+        "clippi-autostart-{}-{}.xml",
+        std::process::id(),
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+    ));
+    std::fs::write(&temp_path, encode_utf16_le_with_bom(xml))
+        .map_err(|e| format!("write temp task XML: {e}"))?;
+    let temp_arg = temp_path.to_string_lossy().into_owned();
+    let result = run_schtasks(&["/Create", "/F", "/TN", AUTOSTART_TASK_NAME, "/XML", &temp_arg]);
+    let _ = std::fs::remove_file(&temp_path);
+    let output = result?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "schtasks /Create /XML: {}",
+            schtasks_message(&output)
+        ))
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn encode_utf16_le_with_bom(text: &str) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(2 + text.len() * 2);
+    bytes.extend_from_slice(&[0xFF, 0xFE]);
+    for unit in text.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    bytes
+}
+
+#[cfg(target_os = "windows")]
+fn set_xml_element(xml: &str, parent_close_tag: &str, tag: &str, value: &str) -> String {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    if let Some(start) = xml.find(&open) {
+        let content_start = start + open.len();
+        if let Some(rel_end) = xml[content_start..].find(&close) {
+            let end = content_start + rel_end;
+            return format!("{}{}{}", &xml[..content_start], value, &xml[end..]);
+        }
+    }
+    if let Some(parent_end) = xml.find(parent_close_tag) {
+        return format!(
+            "{}<{tag}>{value}</{tag}>\r\n{}",
+            &xml[..parent_end],
+            &xml[parent_end..]
+        );
+    }
+    xml.to_string()
+}
+
+/// Patch Task Scheduler XML so laptop battery power does not block or kill the
+/// task, the logon trigger waits briefly for the desktop shell, and the working
+/// directory matches the executable folder.
+#[cfg(target_os = "windows")]
+fn patch_auto_start_task_xml(xml: &str, working_dir: Option<&Path>) -> String {
+    let mut patched = set_xml_element(xml, "</Settings>", "DisallowStartIfOnBatteries", "false");
+    patched = set_xml_element(&patched, "</Settings>", "StopIfGoingOnBatteries", "false");
+    if xml_element_text(&patched, "Delay")
+        .as_deref()
+        .is_none_or(str::is_empty)
+    {
+        patched = set_xml_element(
+            &patched,
+            "</LogonTrigger>",
+            "Delay",
+            AUTOSTART_TASK_DELAY_ISO,
+        );
+    }
+    if let Some(dir) = working_dir.filter(|p| !p.as_os_str().is_empty()) {
+        let escaped = xml_escape(&dir.to_string_lossy());
+        patched = set_xml_element(&patched, "</Exec>", "WorkingDirectory", &escaped);
+    }
+    patched
+}
+
+#[cfg(target_os = "windows")]
+fn auto_start_task_needs_upgrade(xml: &str, working_dir: Option<&Path>) -> bool {
+    if xml_element_text(xml, "DisallowStartIfOnBatteries").as_deref() != Some("false")
+        || xml_element_text(xml, "StopIfGoingOnBatteries").as_deref() != Some("false")
+        || xml_element_text(xml, "Delay")
+            .as_deref()
+            .is_none_or(str::is_empty)
+    {
+        return true;
+    }
+    working_dir
+        .filter(|p| !p.as_os_str().is_empty())
+        .is_some_and(|dir| {
+            let expected = dir.to_string_lossy();
+            let expected_escaped = xml_escape(&expected);
+            xml_element_text(xml, "WorkingDirectory")
+                .is_none_or(|cur| cur != expected.as_ref() && cur != expected_escaped)
+        })
+}
+
+/// Read the registered task's XML definition, if any.
+#[cfg(target_os = "windows")]
+fn logon_task_xml() -> Option<String> {
+    let output = run_schtasks(&["/Query", "/TN", AUTOSTART_TASK_NAME, "/XML"]).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(decode_console_output(&output.stdout))
 }
 
 /// Read the registered task's executable action, if any.
 #[cfg(target_os = "windows")]
 fn logon_task_command() -> Option<String> {
-    let output = run_schtasks(&["/Query", "/TN", AUTOSTART_TASK_NAME, "/XML"]).ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let xml = decode_console_output(&output.stdout);
+    let xml = logon_task_xml()?;
     xml_element_text(&xml, "Command")
 }
 
 #[cfg(target_os = "windows")]
-fn logon_task_targets_exe(exe_path: &Path) -> bool {
-    logon_task_command().is_some_and(|command| task_command_targets_exe(&command, exe_path))
+fn logon_task_is_current(exe_path: &Path) -> bool {
+    let Some(xml) = logon_task_xml() else {
+        return false;
+    };
+    let Some(command) = xml_element_text(&xml, "Command") else {
+        return false;
+    };
+    task_command_targets_exe(&command, exe_path)
+        && !auto_start_task_needs_upgrade(&xml, exe_path.parent())
 }
 
 /// Text of the first `<tag>…</tag>` element.
@@ -1230,8 +1365,9 @@ pub fn sync_auto_start_path() {
     };
 
     if exe_requests_elevation(&exe_path) {
-        // Re-create only when the registration is missing or stale.
-        if logon_task_targets_exe(&exe_path) {
+        // Re-create when the registration is missing, stale, or still uses
+        // the legacy un-delayed / battery-restricted task definition.
+        if logon_task_is_current(&exe_path) {
             // The task is current, but a `Run` value written by an older version
             // would start a second instance at logon.
             remove_run_entry();
@@ -2394,6 +2530,64 @@ mod tests {
         ));
 
         assert_eq!(xml_element_text(&xml, "Arguments"), None);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn legacy_task_xml_is_upgraded_with_delay_battery_and_working_dir() {
+        let legacy_xml = r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Settings>
+    <DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>true</StopIfGoingOnBatteries>
+  </Settings>
+  <Triggers>
+    <LogonTrigger>
+      <StartBoundary>2026-12-03T14:08:00</StartBoundary>
+    </LogonTrigger>
+  </Triggers>
+  <Actions Context="Author">
+    <Exec>
+      <Command>"D:\Program Files\Clippi\clippi.exe"</Command>
+    </Exec>
+  </Actions>
+</Task>"#;
+        let work_dir = std::path::Path::new(r"D:\Program Files\Clippi");
+        assert!(auto_start_task_needs_upgrade(legacy_xml, Some(work_dir)));
+
+        let patched = patch_auto_start_task_xml(legacy_xml, Some(work_dir));
+        assert_eq!(
+            xml_element_text(&patched, "DisallowStartIfOnBatteries").as_deref(),
+            Some("false")
+        );
+        assert_eq!(
+            xml_element_text(&patched, "StopIfGoingOnBatteries").as_deref(),
+            Some("false")
+        );
+        assert_eq!(xml_element_text(&patched, "Delay").as_deref(), Some("PT15S"));
+        assert_eq!(
+            xml_element_text(&patched, "WorkingDirectory").as_deref(),
+            Some(r"D:\Program Files\Clippi")
+        );
+        assert!(!auto_start_task_needs_upgrade(&patched, Some(work_dir)));
+
+        // Re-encoding round-trips cleanly via decode_console_output.
+        let encoded = encode_utf16_le_with_bom(&patched);
+        assert_eq!(decode_console_output(&encoded), patched);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn task_xml_patch_escapes_working_dir_and_keeps_existing_delay() {
+        let xml_with_delay = r#"<Task><Settings><DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>true</StopIfGoingOnBatteries></Settings><Triggers><LogonTrigger><Delay>PT20S</Delay></LogonTrigger></Triggers><Actions><Exec><Command>"C:\Tools\A&amp;B\clippi.exe"</Command></Exec></Actions></Task>"#;
+        let work_dir = std::path::Path::new(r"C:\Tools\A&B");
+        let patched = patch_auto_start_task_xml(xml_with_delay, Some(work_dir));
+        assert_eq!(xml_element_text(&patched, "Delay").as_deref(), Some("PT20S"));
+        assert_eq!(
+            xml_element_text(&patched, "WorkingDirectory").as_deref(),
+            Some(r"C:\Tools\A&amp;B")
+        );
+        assert!(!auto_start_task_needs_upgrade(&patched, Some(work_dir)));
     }
 
     /// Redirected `schtasks` output is UTF-16LE; decoding it as UTF-8 would turn
